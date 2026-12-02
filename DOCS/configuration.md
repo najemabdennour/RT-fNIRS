@@ -58,6 +58,7 @@ session's run.
 | `sqa_cv_threshold` | `7.5` | SQA coefficient-of-variation rejection limit (%) |
 | `sci_correlation_min` | `0.5` | SCI minimum cross-wavelength correlation |
 | `enable_mbll` | `True` | Offline pipeline's default "run" state for the `mbll` step |
+| `enable_tddr` | `True` | Default "run" state of the `tddr` motion-correction step (Offline and Neurofeedback); Fishburn et al. (2019), NeuroImage 184:171–179 |
 | `enable_ssr` | `True` | Default "run" state of the `short_channel_regression` step (Offline and Neurofeedback) |
 | `enable_short_rejection` | `True` | Default "run" state of the `short_channel_rejection` step (Offline and Neurofeedback) |
 | `short_channel_max_distance_mm` | `8.4` | Source–detector distance (mm) at or below which a channel is a short-separation channel. The adult optimum from Brigadoi & Cooper (2015), Neurophotonics 2(2):025005 — see the comment in `config.py`; raise it to your montage's shortest pairs (11 mm for LUMO) |
