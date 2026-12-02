@@ -561,6 +561,10 @@ class NeurofeedbackTab(QWidget):
              "Drops noisy channels via Coefficient of Variation. Same channel-count "
              "caution as SCI applies.",
              False),
+            ("tddr", "TDDR Motion Correction",
+             "Temporal Derivative Distribution Repair: removes baseline shifts and spikes "
+             "across the Baseline+Trial buffer, no parameters (Fishburn et al. 2019). Needs OD.",
+             defaults["enable_tddr"]),
             ("short_channel_regression", "Short-Channel Regression",
              "Regresses each long channel's nearest short-separation channel out of it "
              "(scalp signal removal, Scholkmann et al. 2014). Needs OD; distances come from "

@@ -13,6 +13,23 @@ def butter_bandpass_filter(data, lowcut=0.01, highcut=0.3, fs=6.6, order=5):
     return sosfiltfilt(sos, data, axis=0)
 
 
+def butter_lowpass_filter(data, cutoff, fs, order=3, padlen=None):
+    """
+    Zero-phase (forward-backward) Butterworth low-pass filter along axis 0,
+    using second-order sections like butter_bandpass_filter.
+
+    Args:
+        data: (n_samples,) or (n_samples, n_channels) array.
+        cutoff: cut-off frequency (Hz); must be below fs / 2.
+        fs: sampling rate (Hz).
+        order: filter order.
+        padlen: edge padding passed to sosfiltfilt (None = scipy's default,
+            0 = no padding, which works on buffers of any length).
+    """
+    sos = butter(order, cutoff, fs=fs, btype='lowpass', output="sos")
+    return sosfiltfilt(sos, data, axis=0, padlen=padlen)
+
+
 def bandpass_min_samples(lowcut=0.01, highcut=0.3, fs=6.6, order=5):
     """
     Minimum number of samples butter_bandpass_filter can process: sosfiltfilt's
@@ -114,3 +131,135 @@ def short_channel_regression(long_signal, short_signal):
     denom = np.dot(short_signal, short_signal)
     alpha = np.dot(short_signal, long_signal) / denom if denom > 0 else 0.0
     return long_signal - alpha * short_signal, alpha
+
+
+# TDDR constants, as in the reference implementation.
+TDDR_LOWPASS_HZ = 0.5      # Split into low (corrected) and high (kept as is) frequencies
+TDDR_LOWPASS_ORDER = 3
+TDDR_TUKEY_TUNING = 4.685  # Tukey biweight tuning constant
+TDDR_MAX_ITERATIONS = 50
+# Channels processed together: small enough for one block's arrays to stay in
+# CPU cache, large enough to amortize Python overhead (fastest in benchmarks).
+TDDR_BLOCK_CHANNELS = 32
+
+
+def _row_median(a):
+    """
+    Median of each row - identical to np.median(a, axis=1), but with one
+    partition (plus a max over the lower half for even lengths) instead of
+    two, which is 2-6x faster on long rows.
+    """
+    m = a.shape[1] // 2
+    part = np.partition(a, m, axis=1)
+    upper = part[:, m]
+    if a.shape[1] % 2:
+        return upper
+    return (part[:, :m].max(axis=1) + upper) / 2
+
+
+def _tddr_weights(deriv):
+    """
+    TDDR robust weighting (Tukey biweight, iteratively reweighted) of each
+    row of deriv (channels x samples, C-contiguous). Each channel iterates
+    until its weighted mean converges to machine precision, its spread is
+    zero (it then keeps its previous weights) or TDDR_MAX_ITERATIONS is hit.
+
+    Returns:
+        (weights, mu): per-sample weights and the robust mean of each row.
+    """
+    n_rows = deriv.shape[0]
+    weights = np.ones_like(deriv)
+    mu = np.full(n_rows, np.inf)
+    tolerance = np.sqrt(np.finfo(float).eps)
+    active = np.ones(n_rows, dtype=bool)
+    for _ in range(TDDR_MAX_ITERATIONS):
+        rows = np.flatnonzero(active)
+        if not rows.size:
+            break
+        d, w = deriv[rows], weights[rows]
+        mu_prev = mu[rows]
+        mu_new = np.einsum('ij,ij->i', w, d) / w.sum(axis=1)
+        mu[rows] = mu_new
+        dev = np.abs(d - mu_new[:, None])
+        sigma = 1.4826 * _row_median(dev)
+        flat = sigma == 0
+        active[rows[flat]] = False
+        keep = ~flat
+        if not keep.any():
+            break
+        # Tukey biweight: w = ((1 - r^2) * (r < 1))^2, computed in place.
+        r = dev[keep] / (sigma[keep] * TDDR_TUKEY_TUNING)[:, None]
+        np.multiply(r, r, out=r)
+        np.subtract(1.0, r, out=r)
+        np.maximum(r, 0.0, out=r)
+        np.multiply(r, r, out=r)
+        weights[rows[keep]] = r
+        mu_keep, prev_keep = mu_new[keep], mu_prev[keep]
+        with np.errstate(invalid='ignore'):
+            converged = np.abs(mu_keep - prev_keep) < tolerance * np.maximum(np.abs(mu_keep), np.abs(prev_keep))
+        active[rows[keep][converged]] = False
+    return weights, mu
+
+
+def tddr(signals, fs):
+    """
+    Temporal Derivative Distribution Repair: removes baseline shifts and
+    spike (motion) artifacts without user-tuned parameters.
+
+    Reference: Fishburn F.A., Ludlum R.S., Vaidya C.J., & Medvedev A.V.
+    (2019). Temporal Derivative Distribution Repair (TDDR): A motion
+    correction method for fNIRS. NeuroImage, 184, 171-179.
+    https://doi.org/10.1016/j.neuroimage.2018.09.025
+
+    Per channel, as in the paper's reference implementation: the
+    (mean-removed) signal is split by a zero-phase 0.5 Hz, order-3
+    Butterworth low-pass (butter_lowpass_filter, no edge padding) into a low-
+    and a high-frequency part; the temporal derivative of the low part gets
+    robust weights by iteratively reweighted Tukey biweight estimation (tuning
+    4.685, sigma = 1.4826 x median absolute deviation, at most 50 iterations,
+    stopping at machine precision); the centered, weighted derivative is
+    integrated back and centered, and the high part and the mean are added
+    back.
+
+    Optimized: all channels are filtered in one call; the reweighting runs
+    on channel blocks (TDDR_BLOCK_CHANNELS) in a channels-first layout so each
+    block stays in CPU cache, each channel keeping its own convergence state,
+    with a faster exact median. Results equal running the algorithm channel
+    by channel (to floating-point rounding). Intended for optical density
+    (also usable on HbO/HbR).
+
+    Args:
+        signals: (n_samples,) or (n_samples, n_channels) array.
+        fs: sampling rate (Hz). Below 1 Hz (cut-off at or above Nyquist) no
+            low-pass split is made and the whole signal is corrected.
+    Returns:
+        Corrected array of the same shape (float64).
+    """
+    x = np.array(signals, dtype=float)
+    one_dim = x.ndim == 1
+    if one_dim:
+        x = x[:, None]
+    n_samples, n_channels = x.shape
+    if n_samples < 2 or n_channels == 0:
+        return x[:, 0] if one_dim else x
+
+    mean = x.mean(axis=0)
+    x -= mean
+    if TDDR_LOWPASS_HZ * 2 / fs < 1:
+        low = butter_lowpass_filter(x, TDDR_LOWPASS_HZ, fs, TDDR_LOWPASS_ORDER, padlen=0)
+    else:
+        low = x
+    high = x - low
+
+    deriv = np.ascontiguousarray(np.diff(low, axis=0).T)  # channels x samples
+    corrected = np.empty_like(deriv)
+    for start in range(0, n_channels, TDDR_BLOCK_CHANNELS):
+        block = deriv[start:start + TDDR_BLOCK_CHANNELS]
+        weights, mu = _tddr_weights(block)
+        corrected[start:start + TDDR_BLOCK_CHANNELS] = weights * (block - mu[:, None])
+
+    low_corrected = np.zeros((n_samples, n_channels))
+    np.cumsum(corrected.T, axis=0, out=low_corrected[1:])
+    low_corrected -= low_corrected.mean(axis=0)
+    out = low_corrected + high + mean
+    return out[:, 0] if one_dim else out

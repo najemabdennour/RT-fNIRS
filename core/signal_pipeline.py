@@ -25,13 +25,14 @@ from core.math_kernel import (
     apply_mbll_inversion,
     optical_density,
     short_channel_regression,
+    tddr,
 )
 
 # Documents the order that makes physical sense by default (OD conversion ->
-# manual overrides -> quality control -> short-channel correction and removal
-# -> concentration conversion -> filtering/detrending -> scaling). Callers are
-# free to run any subset, in any order they configure.
-SIGNAL_STEP_ORDER = ['optical_density', 'channel_filter', 'sci', 'sqa', 'short_channel_regression',
+# manual overrides -> quality control -> motion correction -> short-channel
+# correction and removal -> concentration conversion -> filtering/detrending
+# -> scaling). Callers are free to run any subset, in any order they configure.
+SIGNAL_STEP_ORDER = ['optical_density', 'channel_filter', 'sci', 'sqa', 'tddr', 'short_channel_regression',
                      'short_channel_rejection', 'mbll', 'filter', 'detrend', 'scaling']
 
 # DataFrame.attrs key recording what the signal columns hold: absent = raw
@@ -76,6 +77,7 @@ class SignalPreprocessor:
             'channel_filter': self._step_channel_filter,
             'sci': self._step_sci,
             'sqa': self._step_sqa,
+            'tddr': self._step_tddr,
             'short_channel_regression': self._step_short_channel_regression,
             'short_channel_rejection': self._step_short_channel_rejection,
             'mbll': self._step_mbll,
@@ -299,6 +301,33 @@ class SignalPreprocessor:
         if cols_to_drop:
             data = data.drop(columns=cols_to_drop)
         return data
+
+    def _step_tddr(self, data, params, excluded_cols):
+        """
+        Motion correction by Temporal Derivative Distribution Repair (Fishburn
+        et al. 2019, NeuroImage 184:171-179; see math_kernel.tddr): removes
+        baseline shifts and spikes from every signal column, with no tuning
+        parameters.
+
+        params:
+          'fs' (default 6.6): sampling rate (Hz).
+        Requires optical density (or HbO/HbR) data - run 'optical_density'
+        first; warns and returns data unchanged on raw intensity or a buffer
+        with fewer than 3 samples. Returns a corrected copy.
+        """
+        if data.attrs.get(SIGNAL_TYPE_ATTR) not in ('od', 'hb'):
+            self.warn("TDDR motion correction SKIPPED - it needs optical density (or HbO/HbR) data. "
+                      "Run the 'optical_density' step earlier in the pipeline.")
+            return data
+        signal_cols = [c for c in data.columns if c not in excluded_cols]
+        if not signal_cols:
+            return data
+        if len(data) < 3:
+            self.warn(f"TDDR motion correction SKIPPED - buffer too short ({len(data)} sample(s)).")
+            return data
+        fs = float(params.get('fs', 6.6))
+        self.log(f"[TDDR Engine] Repairing motion artifacts in {len(signal_cols)} channel(s) (fs = {fs:g} Hz)...")
+        return _with_columns(data, signal_cols, tddr(data[signal_cols].to_numpy(dtype=float), fs))
 
     # Short-separation channels: both steps read the same geometry params.
     #   'channel_lengths_mm' {pair key: source-detector distance (mm)} and

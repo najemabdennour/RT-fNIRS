@@ -164,6 +164,7 @@ class OfflineAnalysisTab(QWidget):
             ("channel_filter", "Manual Channel Filter", "Drops/keeps channels by exact name from a typed or loaded list - e.g. re-apply a previous run's SCI/SQA rejections", False),
             ("sci", "Scalp Coupling Index (SCI)", "Validates optode contact quality via cross-wavelength correlation", defaults["enable_sci"]),
             ("sqa", "Signal Quality Assessment (SQA)", "Filters individual noisy channels via standard Coefficient of Variation (CV)", defaults["enable_sqa"]),
+            ("tddr", "TDDR Motion Correction", "Temporal Derivative Distribution Repair: removes baseline shifts and spikes, no parameters (Fishburn et al. 2019) - needs OD", defaults["enable_tddr"]),
             ("short_channel_regression", "Short-Channel Regression", "Regresses each long channel's nearest short-separation channel out of it (scalp signal removal, Scholkmann et al. 2014) - needs OD and the channel layout table below", defaults["enable_ssr"]),
             ("short_channel_rejection", "Short-Channel Rejection", "Removes short-separation channels (source-detector distance at or below the threshold below) so they never become decoder features", defaults["enable_short_rejection"]),
             ("mbll", "Convert to HbO/HbR (MBLL)", "Transforms raw wavelength intensity measurements into concentrations", defaults["enable_mbll"]),

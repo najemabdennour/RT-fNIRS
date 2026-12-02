@@ -1,6 +1,6 @@
 {
-  "baseline_duration": 5,
-  "pre_baseline_delay": 5,
+  "baseline_duration": 40,
+  "pre_baseline_delay": 10,
   "total_trials": 5,
   "fullscreen": false,
   "screen_width": 1024,

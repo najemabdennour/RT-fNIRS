@@ -41,6 +41,9 @@ DEFAULT_PREPROC_CONFIG = {
     "sci_correlation_min": 0.5,         # Min SCI (wavelength-pair correlation) to keep a channel
     "enable_mbll": True,                # Modified Beer-Lambert Law conversion
 
+    # Motion Correction
+    "enable_tddr": True,                # TDDR: Fishburn et al. (2019), NeuroImage 184:171-179, doi:10.1016/j.neuroimage.2018.09.025
+
     # Short-Separation Channels
     # A channel whose source-detector distance is at most the threshold below is
     # a short-separation channel: it samples the scalp but (almost) not the brain.

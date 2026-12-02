@@ -32,6 +32,7 @@ LABELS = {
     'DEFAULT_OUT_BEHAVIORAL': "Merged behavioral logs output folder",
     'SIMULATOR_LAYOUT_FILE': "Dev Mode simulator layout table",
     'CHANNEL_LAYOUT_FILE': "Channel layout table (offline short-channel steps)",
+    'enable_tddr': "Run TDDR motion correction (default)",
     'enable_ssr': "Run short-channel regression (default)",
     'enable_short_rejection': "Run short-channel rejection (default)",
     'short_channel_max_distance_mm': "Short-channel max distance (mm)",
