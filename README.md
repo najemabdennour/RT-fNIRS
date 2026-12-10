@@ -11,7 +11,7 @@ and in real time.
 - **Acquire** live NIRS/EEG/MEG streams over [Lab Streaming Layer](https://labstreaminglayer.org/) (LSL), synced to experiment event markers.
 - **Design** visual stimulus/neurofeedback paradigms without writing Pygame code, and run them as a generated, self-contained script.
 - **Preprocess** recordings — optical density, SCI/SQA quality control, TDDR motion correction, short-separation channel regression and rejection, MBLL concentration conversion, filtering, detrending, scaling, epoching — through one engine shared by the offline and real-time paths.
-- **Train** and benchmark decoders across a dozen scikit-learn classifiers, then deploy the winner.
+- **Train** and benchmark decoders across a dozen scikit-learn classifiers, rank channel importance and select channels, then deploy the winner.
 - **Run real-time neurofeedback**: live prediction, probability feedback pushed back over LSL to the experiment display, and optional co-adaptive retraining during the session.
 
 ## Requirements
@@ -55,7 +55,8 @@ core/                      Backend logic - no PyQt imports except QThread worker
   math_kernel.py             Filtering, SCI, CV, MBLL inversion - pure numpy
   signal_pipeline.py          SignalPreprocessor: the shared channel-level pipeline engine
   channel_lists.py            Save/load named channel-inclusion/exclusion lists
-  decoders.py                  Classifier registry + factory
+  decoders.py                  Classifier registry + factory, CV and scoring helpers, ColumnSelector
+  feature_importance.py        Feature / channel importance ranking, selection, nested evaluation
   offline_processor.py         Session merging + full offline pipeline orchestration
   lsl_client.py                 Async LSL stream resolution workers
   lsl_utils.py                  Channel-name resolution from LSL stream metadata
@@ -73,7 +74,7 @@ ui/                         PyQt5 tabs and shared widgets
   montage_view_3d.py             3D channel/tile layout view (rotatable)
   settings_tab.py                Settings tab: edits config.py (comments kept)
   offline_tab.py                 Session merge + offline pipeline UI
-  decoders_tab.py                 Decoder benchmarking + training UI
+  decoders_tab.py                 Decoder benchmarking, channel importance/selection + training UI
   neurofeedback_tab.py             Real-time decoding + co-adaptation engine
   experiment_tab.py                 Visual paradigm designer + runner
   components.py                       Shared widgets (PipelineStepTable, CollapsibleSection)

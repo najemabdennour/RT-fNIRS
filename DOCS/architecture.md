@@ -63,6 +63,7 @@ feature row a decoder expects.
                   ▼
         Decoder Training tab
         (benchmarks core.decoders.DECODER_REGISTRY,
+         ranks/selects channels (core.feature_importance),
          saves the winner to decoders/*.pkl)
                   │
                   ▼

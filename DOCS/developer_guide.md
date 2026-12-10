@@ -334,7 +334,9 @@ DECODER_REGISTRY = {
 The value must be a **zero-argument factory** (a lambda), so every call
 returns a fresh, unfitted model. The new key then appears automatically in:
 
-- the Decoder tab's checklist and *Decoder to Train* dropdown;
+- the Decoder tab's checklist, *Decoder to Train* dropdown and the
+  permutation-importance *Ranking model* dropdown (add the key to
+  `TREE_DECODERS` too if it has `feature_importances_`);
 - the Neurofeedback tab's co-adaptation dropdown.
 
 The real-time engine calls `predict_proba`. For a classifier without it,

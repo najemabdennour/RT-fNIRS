@@ -235,13 +235,43 @@ channel at or below the threshold, they log a warning and skip.
 
 ## `decoders_tab.py` — `DecoderTrainingTab`
 
-Loads one or more preprocessed CSVs (each needs `target` and `run`
-columns; every column in `config.NON_SIGNAL_COLUMNS` is dropped from the
-feature set, and leaked index columns are stripped on load), then benchmarks every entry in `core.decoders.DECODER_REGISTRY`
-via cross-validation (`LeaveOneGroupOut` grouped by `run`, or
-`StratifiedShuffleSplit` as a fallback), ranks by macro F1, and trains +
-serializes the selected winner to `decoders/<name>.pkl` via
-`decoder_selection(preprocessing=True, ...)`.
+Four steps. Every CSV needs `target` and `run` columns; every column in
+`config.NON_SIGNAL_COLUMNS` is dropped from the feature set, and leaked
+index columns are stripped on load.
+
+1. **Dataset pool and CV** — the preprocessed CSVs, the CV strategy
+   (`core.decoders.build_cv`: leave-one-run-out, or 10 seeded stratified
+   shuffle splits) and the decoders to benchmark.
+2. **Evaluation rankings** — cross-validates every checked decoder on every
+   file (`score_fold`: macro F1 and ROC AUC), sorted by F1. A decoder that
+   fails on a file is logged as a warning and skipped. Selecting a row
+   pre-fills step 4 (and step 3's dataset, before the first ranking).
+3. **Feature / channel importance and selection** —
+   `core.feature_importance` on one pool file, with the step-1 CV:
+   - *Method*: tree importance (tree decoders only, fast) or permutation
+     importance (any decoder, with *Permutation repeats*); *Rank*: per
+     channel (all its features together) or per feature.
+   - *Run Importance Ranking* runs on a background thread with a
+     cancellable progress dialog. The table shows rank, importance %, std %
+     across folds, cumulative %, the % of folds where the item was in the
+     current top k, the feature count, and whether it is selected (columns
+     sort numerically).
+   - *Select*: top N, top % of all items, importance at or above a threshold
+     % (default: the share every item would have if all were equal), or
+     cumulative importance up to %. The table and the summary update live.
+   - *Evaluate Selection (nested CV)* compares each checked step-1 decoder
+     with all channels vs the selection rule, re-ranking inside every
+     training fold, so the score is not biased by the selection.
+   - *Save Ranking (CSV)*, *Save Selected List* and *Save Excluded List*
+     (channel list JSON files — load the excluded list in a channel filter
+     to drop those channels from the pipeline).
+4. **Fit and train** — fits the decoder from the selected step-2 row on
+   that file's full data and saves `decoders/<name>.pkl` via
+   `decoder_selection(preprocessing=True, ...)`. *Train on the channels
+   selected in step 3 only* adds a `ColumnSelector` of the selected
+   features (and a `_sel<N>` suffix to the name); the saved model then
+   picks its own channels from the full live feature set. Training on a
+   different file than the ranking asks for confirmation first.
 
 ---
 

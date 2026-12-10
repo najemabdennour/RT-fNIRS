@@ -141,10 +141,91 @@ factories, all seeded with `RANDOM_STATE = 12345`:
 `extratrees`, `bagging`, `gradientboosting`, `adaboost`, `naivebayes`,
 `kneighbors`, `mlp`, `sgd`, `logisticregression`.
 
-`decoder_selection(preprocessing=False, selected_method="extratrees")`
+`TREE_DECODERS`: the registry keys with a `feature_importances_`
+attribute (`extratrees`, `randomforest`, `gradientboosting`,
+`decisiontree`, `extratree`, `adaboost`), the models offered for tree
+importance.
+
+`decoder_selection(preprocessing=False, selected_method="extratrees", feature_columns=None)`
 builds the pipeline for a given key. If `preprocessing=True`, wraps the
-classifier in `make_pipeline(VarianceThreshold(), classifier)`. Raises
-`ValueError` for an unregistered key.
+classifier in `make_pipeline(VarianceThreshold(), classifier)`. With
+`feature_columns`, the pipeline starts with a `ColumnSelector` of those
+columns. Raises `ValueError` for an unregistered key.
+
+`ColumnSelector(columns)`: a picklable scikit-learn transformer that keeps
+the named DataFrame columns, by name. A model trained on a channel
+selection therefore carries it: the live pipeline can keep producing every
+channel, in any order, and the model uses only its own. It raises
+`TypeError` for non-DataFrame input and `KeyError` (listing examples) when a
+column the model was trained on is missing.
+
+`build_cv(method)`: `'leaveonegroupout'` → `LeaveOneGroupOut()` (groups =
+run); anything else → `StratifiedShuffleSplit(n_splits=10,
+random_state=RANDOM_STATE)`, so results are reproducible.
+
+`score_fold(model, X_test, y_test)` → `(macro F1, ROC AUC)` for one fold.
+AUC uses `predict_proba[:, 1]` when available, else the hard predictions.
+
+---
+
+## `feature_importance.py`
+
+Feature / channel importance ranking and selection, used by step 3 of the
+Decoder tab. Pure numpy / scikit-learn, no Qt.
+
+**Methods** (`METHODS`):
+
+- `'tree'` — impurity (MDI) importance of a tree ensemble
+  (`TREE_DECODERS`) fitted on each CV training fold (Breiman 2001; Geurts,
+  Ernst & Wehenkel 2006). Fast, but measured on training data and shared
+  between correlated channels.
+- `'permutation'` — the drop in macro F1 on each held-out fold when an
+  item's features are shuffled together (Breiman 2001; Fisher, Rudin &
+  Dominici 2019). Works with any registered decoder (run through
+  `decoder_selection(preprocessing=True)`) and measures what generalizes.
+  `n_repeats` shuffles per item are averaged; permuted copies are predicted
+  in batches of 64 for speed.
+
+**Levels** (`LEVELS`): `'channel'` groups every feature of a channel
+(wavelengths, or HbO/HbR) with `core.montage.pair_key` and scores them
+together (summed MDI, or a joint shuffle); `'feature'` scores each column.
+
+Each fold's importances are clipped at 0 and normalized to sum to 100 %,
+then averaged across folds; the fold-to-fold standard deviation measures
+stability.
+
+- `rank_features(X, y, groups=None, cv=None, method='tree', decoder_key='extratrees', level='channel', n_repeats=5, progress=None)`
+  → `ImportanceResult`. Default CV: 10 seeded stratified shuffle splits.
+  `progress(done, total, message)` is called after each step; returning
+  `False` raises `RankingCancelled`.
+- `ImportanceResult` — `names`, `groups` (item → feature columns),
+  `fold_importance` (folds × items), `fold_scores` (ranking model's F1 per
+  fold), `mean_importance`; `ranked(top_k=None)` → DataFrame with rank,
+  name, importance_pct, std_pct, cumulative_pct, n_features and, with
+  `top_k`, in_top_k_pct (the % of folds where the item was in the top k);
+  `select(mode, value)` → selected names, best first; `features_of(names)`
+  → their feature columns.
+- `SELECTION_MODES`: `'top_n'` (the N best), `'top_percent'` (the best
+  value % of items), `'threshold'` (items whose importance is at or above
+  value % — dropping the lowest-weighted ones), `'cumulative'` (the
+  smallest top set whose importance sums to value %).
+- `nested_selection_evaluation(X, y, groups, outer_cv, decoder_keys, method, ranking_key, level, mode, value, n_repeats=3, progress=None)`
+  → `(summary, selections)`. For each outer fold, ranks and selects on the
+  training part only (inner 5 seeded stratified shuffle splits, 3 for
+  permutation), then scores each decoder with all features and with the
+  selection on the held-out part. `summary` has decoder, f1_all,
+  f1_selected, auc_all, auc_selected (in %) and n_selected; `selections`
+  lists each fold's selected items. This avoids the optimistic bias of
+  selecting on the same data used to score.
+
+References: Breiman L. (2001), Random Forests, *Machine Learning* 45:5–32,
+doi:10.1023/A:1010933404324 · Geurts P., Ernst D. & Wehenkel L. (2006),
+Extremely randomized trees, *Machine Learning* 63:3–42,
+doi:10.1007/s10994-006-6226-1 · Fisher A., Rudin C. & Dominici F. (2019),
+All models are wrong, but many are useful, *JMLR* 20(177):1–81 ·
+Ambroise C. & McLachlan G.J. (2002), Selection bias in gene extraction on
+the basis of microarray gene-expression data, *PNAS* 99(10):6562–6566,
+doi:10.1073/pnas.102102699 (why selection must be nested).
 
 ---
 
