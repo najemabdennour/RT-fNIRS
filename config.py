@@ -19,7 +19,7 @@ DEFAULT_EXPERIMENT = "new_experiment"
 
 # Application font size (points). Also adjustable from the "Font size" box in
 # the app's top bar, which saves the chosen value back here.
-UI_FONT_SIZE = 12
+UI_FONT_SIZE = 10
 
 
 # Default values used to populate the preprocessing fields of the offline and

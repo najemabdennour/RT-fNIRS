@@ -1,39 +1,84 @@
-"""Decoder tab: cross-validates registered decoders on preprocessed datasets and trains/exports the chosen one."""
+"""
+Decoder tab: cross-validates registered decoders on preprocessed datasets,
+ranks feature / channel importance and selects channels from it, and
+trains/exports the chosen decoder (optionally on the selected channels).
+"""
 import os
 from datetime import datetime
 import pandas as pd
 import numpy as np
 import joblib
-from sklearn.model_selection import LeaveOneGroupOut, StratifiedShuffleSplit
-from sklearn.metrics import f1_score, roc_auc_score
 
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, 
     QLineEdit, QPushButton, QCheckBox, QGroupBox, QTextEdit, \
     QFileDialog, QMessageBox, QApplication, QComboBox, QProgressDialog,
     QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView,
-    QScrollArea, QFrame, QListWidget, QListWidgetItem
+    QScrollArea, QFrame, QListWidget, QListWidgetItem, QDoubleSpinBox, QSpinBox
 )
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QThread, pyqtSignal
 
 import config
-from core.decoders import decoder_selection, DECODER_REGISTRY
+from core.decoders import decoder_selection, DECODER_REGISTRY, TREE_DECODERS, build_cv, score_fold
+from core import feature_importance as fi
+from core.channel_lists import save_channel_list
 from core.io_utils import read_csv, write_csv
 from ui.components import CollapsibleSection
 from ui.themes import set_role
 
 
+class _TaskWorker(QThread):
+    """
+    Runs a long computation (fn(progress) -> result) off the GUI thread.
+    fn reports through progress(done, total, message), which returns False
+    once cancel() was called (core.feature_importance then stops).
+    """
+    progress = pyqtSignal(float, str)   # fraction done (0-1), message
+    done = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def __init__(self, fn):
+        """Stores the function to run."""
+        super().__init__()
+        self.fn = fn
+        self.cancelled = False
+
+    def run(self):
+        """Runs fn, emitting done(result), or failed(message) (also on cancel)."""
+        try:
+            self.done.emit(self.fn(self._progress))
+        except fi.RankingCancelled:
+            self.failed.emit("Cancelled.")
+        except Exception as e:
+            self.failed.emit(f"{type(e).__name__}: {e}")
+
+    def _progress(self, done, total, message):
+        """Forwards progress to the GUI; returns False when cancelled."""
+        self.progress.emit(done / total if total else 1.0, message)
+        return not self.cancelled
+
+    def cancel(self):
+        """Asks the computation to stop at its next progress report."""
+        self.cancelled = True
+
+
 class DecoderTrainingTab(QWidget):
     """Decoder benchmarking and training workspace.
 
-    Cross-validates every checked decoder on every listed preprocessed CSV,
-    ranks the results by macro F1, and fits the chosen decoder on a full dataset,
-    saving it with joblib to ./decoders/<name>.pkl.
+    Cross-validates every checked decoder on every listed preprocessed CSV
+    (step 2), ranks feature / channel importance and selects channels from it
+    (step 3, core.feature_importance), and fits the chosen decoder on a full
+    dataset - optionally on the selected channels only - saving it with
+    joblib to ./decoders/<name>.pkl (step 4).
     """
     def __init__(self, parent=None):
-        """Builds the tab UI and initialises the evaluation results store."""
+        """Builds the tab UI and initialises the evaluation and importance state."""
         super().__init__(parent)
         self.evaluation_results = []  # one dict per (file, decoder): file_name, file_path, decoder, f1, auc
+        self.importance = None        # core.feature_importance.ImportanceResult of the last ranking
+        self.importance_file = None   # dataset file that ranking was computed on
+        self.selection = []           # currently selected items (channels or features), best first
+        self._worker = None
 
         self.init_ui()
 
@@ -75,6 +120,7 @@ class DecoderTrainingTab(QWidget):
         btn_clear_files = QPushButton("🗑️ Clear List")
         set_role(btn_clear_files, "danger")
         btn_clear_files.clicked.connect(self.data_files_list.clear)
+        btn_clear_files.clicked.connect(self._refresh_importance_files)
         
         btn_grid.addWidget(btn_add_files)
         btn_grid.addWidget(btn_clear_files)
@@ -153,8 +199,10 @@ class DecoderTrainingTab(QWidget):
         results_section.set_content_layout(results_layout)
         left_column.addWidget(results_section)
 
-        # Panel 3: full-data training and export
-        train_section = CollapsibleSection("3. Fit and Train a Decoder on the Full Data")
+        left_column.addWidget(self._build_importance_section())
+
+        # Panel 4: full-data training and export
+        train_section = CollapsibleSection("4. Fit and Train a Decoder on the Full Data")
         train_layout = QGridLayout()
         train_layout.setSpacing(10)
 
@@ -177,11 +225,19 @@ class DecoderTrainingTab(QWidget):
         self.txt_model_filename.setPlaceholderText("e.g., optimized_svm_filtered_run")
         train_layout.addWidget(self.txt_model_filename, 2, 1, 1, 2)
 
+        self.chk_use_selection = QCheckBox("Train on the channels selected in step 3 only")
+        self.chk_use_selection.setEnabled(False)
+        self.chk_use_selection.setToolTip(
+            "The saved model then carries its channel selection: the live pipeline can keep "
+            "producing every channel, and the model uses only the selected ones.")
+        self.chk_use_selection.toggled.connect(self._update_model_name_suffix)
+        train_layout.addWidget(self.chk_use_selection, 3, 0, 1, 3)
+
         self.btn_train_save = QPushButton("Fit and Train Selected Decoder on Full Data")
         self.btn_train_save.setEnabled(False)
         set_role(self.btn_train_save, "success")
         self.btn_train_save.clicked.connect(self.execute_final_training_and_export)
-        train_layout.addWidget(self.btn_train_save, 3, 0, 1, 3)
+        train_layout.addWidget(self.btn_train_save, 4, 0, 1, 3)
 
         train_section.set_content_layout(train_layout)
         left_column.addWidget(train_section)
@@ -201,6 +257,413 @@ class DecoderTrainingTab(QWidget):
         master_layout.addWidget(log_group, stretch=5)
 
         self.append_status_log("SYSTEM", "Decoder Orchestration Workspace initialized safely. Load data files above to begin benchmarking loops.")
+
+    # --- Step 3: feature / channel importance ---
+
+    def _build_importance_section(self):
+        """Builds step 3: ranking settings, ranking table, selection rule, nested evaluation and exports."""
+        section = CollapsibleSection("3. Feature / Channel Importance and Selection")
+        section.set_expanded(True)
+        layout = QVBoxLayout()
+        layout.setSpacing(10)
+
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        grid.addWidget(QLabel("Dataset:"), 0, 0)
+        self.combo_importance_file = QComboBox()
+        self.combo_importance_file.setToolTip("A file from the step 1 pool (defaults to the selected ranking row's file).")
+        grid.addWidget(self.combo_importance_file, 0, 1, 1, 3)
+
+        grid.addWidget(QLabel("Method:"), 1, 0)
+        self.combo_importance_method = QComboBox()
+        self.combo_importance_method.addItem("Tree importance (fast)", "tree")
+        self.combo_importance_method.addItem("Permutation importance (any decoder, slower)", "permutation")
+        self.combo_importance_method.setToolTip(
+            "Tree: impurity importance of a tree ensemble fitted on each training fold.\n"
+            "Permutation: drop in macro F1 on each held-out fold when a channel's features are shuffled - "
+            "works with any decoder and measures what generalizes.")
+        self.combo_importance_method.currentIndexChanged.connect(self._on_importance_method_changed)
+        grid.addWidget(self.combo_importance_method, 1, 1)
+
+        grid.addWidget(QLabel("Ranking model:"), 1, 2)
+        self.combo_importance_model = QComboBox()
+        grid.addWidget(self.combo_importance_model, 1, 3)
+
+        grid.addWidget(QLabel("Rank:"), 2, 0)
+        self.combo_importance_level = QComboBox()
+        self.combo_importance_level.addItem("Per channel (all features of a channel together)", "channel")
+        self.combo_importance_level.addItem("Per feature", "feature")
+        grid.addWidget(self.combo_importance_level, 2, 1)
+
+        grid.addWidget(QLabel("Permutation repeats:"), 2, 2)
+        self.spin_importance_repeats = QSpinBox()
+        self.spin_importance_repeats.setRange(1, 50)
+        self.spin_importance_repeats.setValue(5)
+        grid.addWidget(self.spin_importance_repeats, 2, 3)
+        layout.addLayout(grid)
+
+        note = QLabel("Uses the cross-validation strategy from step 1: each fold's importances are normalized to "
+                      "100 % and averaged; Std shows how stable an item's importance is across folds.")
+        note.setWordWrap(True)
+        set_role(note, "muted")
+        layout.addWidget(note)
+
+        self.btn_run_importance = QPushButton("Run Importance Ranking")
+        set_role(self.btn_run_importance, "primary")
+        self.btn_run_importance.clicked.connect(self.run_importance_ranking)
+        layout.addWidget(self.btn_run_importance)
+
+        self.lbl_importance_info = QLabel("No ranking yet.")
+        set_role(self.lbl_importance_info, "muted")
+        layout.addWidget(self.lbl_importance_info)
+
+        self.table_importance = QTableWidget(0, 8)
+        self.table_importance.setHorizontalHeaderLabels(
+            ["Rank", "Channel", "Importance (%)", "Std (%)", "Cumulative (%)", "In top-k (% folds)", "Features", "Selected"])
+        self.table_importance.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table_importance.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table_importance.setAlternatingRowColors(True)
+        self.table_importance.verticalHeader().setVisible(False)
+        header = self.table_importance.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table_importance.setFixedHeight(280)
+        layout.addWidget(self.table_importance)
+
+        sel_grid = QGridLayout()
+        sel_grid.setSpacing(8)
+        sel_grid.addWidget(QLabel("Select:"), 0, 0)
+        self.combo_selection_mode = QComboBox()
+        for key, label in fi.SELECTION_MODES.items():
+            self.combo_selection_mode.addItem(label, key)
+        self.combo_selection_mode.currentIndexChanged.connect(self._on_selection_mode_changed)
+        sel_grid.addWidget(self.combo_selection_mode, 0, 1)
+        self.spin_selection_value = QDoubleSpinBox()
+        self.spin_selection_value.valueChanged.connect(self._update_selection)
+        sel_grid.addWidget(self.spin_selection_value, 0, 2)
+        self.lbl_selection_summary = QLabel("")
+        self.lbl_selection_summary.setWordWrap(True)
+        sel_grid.addWidget(self.lbl_selection_summary, 1, 0, 1, 3)
+        layout.addLayout(sel_grid)
+
+        buttons = QHBoxLayout()
+        self.btn_nested_eval = QPushButton("Evaluate Selection (nested CV)")
+        set_role(self.btn_nested_eval, "primary")
+        self.btn_nested_eval.setToolTip(
+            "For each step-1 decoder: cross-validated F1 / AUC with all channels and with the selection, where "
+            "the ranking and selection are redone inside every training fold, so the test trials never "
+            "influence which channels are kept.")
+        self.btn_nested_eval.clicked.connect(self.run_nested_evaluation)
+        buttons.addWidget(self.btn_nested_eval)
+        self.btn_save_ranking = QPushButton("Save Ranking (CSV)...")
+        set_role(self.btn_save_ranking, "secondary")
+        self.btn_save_ranking.clicked.connect(self.save_importance_ranking)
+        buttons.addWidget(self.btn_save_ranking)
+        self.btn_save_selected = QPushButton("Save Selected List...")
+        set_role(self.btn_save_selected, "secondary")
+        self.btn_save_selected.setToolTip("The selected channels (or features), as a channel list file.")
+        self.btn_save_selected.clicked.connect(lambda: self.save_selection_list(selected=True))
+        buttons.addWidget(self.btn_save_selected)
+        self.btn_save_excluded = QPushButton("Save Excluded List...")
+        set_role(self.btn_save_excluded, "secondary")
+        self.btn_save_excluded.setToolTip("The channels NOT selected, as a channel list file - load it in the Offline or "
+                                          "Neurofeedback tab's channel filter to drop them from the pipeline.")
+        self.btn_save_excluded.clicked.connect(lambda: self.save_selection_list(selected=False))
+        buttons.addWidget(self.btn_save_excluded)
+        layout.addLayout(buttons)
+
+        self.table_nested = QTableWidget(0, 6)
+        self.table_nested.setHorizontalHeaderLabels(
+            ["Decoder", "F1 all (%)", "F1 selected (%)", "AUC all (%)", "AUC selected (%)", "Kept (mean)"])
+        self.table_nested.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table_nested.verticalHeader().setVisible(False)
+        self.table_nested.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table_nested.setFixedHeight(150)
+        self.table_nested.setVisible(False)
+        layout.addWidget(self.table_nested)
+
+        section.set_content_layout(layout)
+        self._on_importance_method_changed()
+        self._on_selection_mode_changed()
+        self._set_importance_controls(has_result=False)
+        self.data_files_list.model().rowsInserted.connect(lambda *_: self._refresh_importance_files())
+        return section
+
+    def _refresh_importance_files(self):
+        """Keeps the step-3 dataset choices in step with the step-1 file pool."""
+        current = self.combo_importance_file.currentData()
+        self.combo_importance_file.clear()
+        for i in range(self.data_files_list.count()):
+            path = self.data_files_list.item(i).text()
+            self.combo_importance_file.addItem(os.path.basename(path), path)
+        index = self.combo_importance_file.findData(current)
+        if index >= 0:
+            self.combo_importance_file.setCurrentIndex(index)
+
+    def _on_importance_method_changed(self, *_):
+        """Offers tree decoders for tree importance and every decoder for permutation importance."""
+        method = self.combo_importance_method.currentData()
+        keys = TREE_DECODERS if method == 'tree' else list(DECODER_REGISTRY)
+        current = self.combo_importance_model.currentData()
+        self.combo_importance_model.clear()
+        for key in keys:
+            self.combo_importance_model.addItem(key.upper(), key)
+        default = current if current in keys else ('extratrees' if method == 'tree' else 'logisticregression')
+        self.combo_importance_model.setCurrentIndex(max(0, self.combo_importance_model.findData(default)))
+        self.spin_importance_repeats.setEnabled(method == 'permutation')
+
+    def _on_selection_mode_changed(self, *_):
+        """Sets the selection value's range, unit and a sensible default for the chosen rule."""
+        mode = self.combo_selection_mode.currentData()
+        n_items = len(self.importance.names) if self.importance is not None else 1000
+        spin = self.spin_selection_value
+        spin.blockSignals(True)
+        if mode == 'top_n':
+            spin.setDecimals(0); spin.setRange(1, max(1, n_items)); spin.setSuffix(""); spin.setSingleStep(1)
+            spin.setValue(min(10, n_items))
+        elif mode == 'top_percent':
+            spin.setDecimals(1); spin.setRange(0.1, 100); spin.setSuffix(" %"); spin.setSingleStep(5); spin.setValue(20)
+        elif mode == 'threshold':
+            spin.setDecimals(3); spin.setRange(0, 100); spin.setSuffix(" %"); spin.setSingleStep(0.05)
+            spin.setValue(round(100 / max(n_items, 1), 3))  # the importance of an item if all were equal
+        else:
+            spin.setDecimals(1); spin.setRange(1, 100); spin.setSuffix(" %"); spin.setSingleStep(5); spin.setValue(80)
+        spin.blockSignals(False)
+        self._update_selection()
+
+    def _set_importance_controls(self, has_result):
+        """Enables the selection, evaluation and export controls once a ranking exists."""
+        for widget in (self.combo_selection_mode, self.spin_selection_value, self.btn_nested_eval,
+                       self.btn_save_ranking, self.btn_save_selected, self.btn_save_excluded):
+            widget.setEnabled(has_result)
+
+    def _start_task(self, fn, title, on_done):
+        """Runs fn on a _TaskWorker with a cancellable progress dialog; on_done(result) on success."""
+        self.btn_run_importance.setEnabled(False)
+        self.btn_nested_eval.setEnabled(False)
+        dialog = QProgressDialog(title, "Cancel", 0, 1000, self)
+        dialog.setWindowModality(Qt.WindowModal)
+        dialog.setMinimumDuration(0)
+        worker = _TaskWorker(fn)
+        worker.progress.connect(lambda frac, msg: (dialog.setValue(int(frac * 1000)), dialog.setLabelText(msg)))
+        dialog.canceled.connect(worker.cancel)
+
+        def finish():
+            """Closes the dialog and re-enables the step-3 buttons."""
+            dialog.reset()
+            self.btn_run_importance.setEnabled(True)
+            self._set_importance_controls(self.importance is not None)
+
+        def succeeded(result):
+            """Hands the result over, then cleans up."""
+            finish()
+            on_done(result)
+
+        def failed(message):
+            """Logs the failure (or cancellation), then cleans up."""
+            finish()
+            level = "WARNING" if message == "Cancelled." else "ERROR"
+            self.append_status_log(level, f"{title} {message}")
+            if level == "ERROR":
+                QMessageBox.critical(self, "Importance Failed", message)
+
+        worker.done.connect(succeeded)
+        worker.failed.connect(failed)
+        self._worker = worker
+        worker.start()
+
+    def run_importance_ranking(self):
+        """Ranks feature / channel importance on the chosen dataset with the step-1 CV strategy."""
+        path = self.combo_importance_file.currentData()
+        if not path:
+            QMessageBox.warning(self, "Dataset Needed", "Add a preprocessed dataset in step 1 first.")
+            return
+        try:
+            data, labels, groups = self.load_dataset_from_path(path)
+        except Exception as e:
+            QMessageBox.critical(self, "Load Failed", str(e))
+            return
+        method = self.combo_importance_method.currentData()
+        model = self.combo_importance_model.currentData()
+        level = self.combo_importance_level.currentData()
+        repeats = self.spin_importance_repeats.value()
+        cv_name = self.combo_cv.currentText()
+        self.append_status_log("SYSTEM", f"Ranking {level} importance on '{os.path.basename(path)}' "
+                                         f"({data.shape[1]} features, {len(data)} samples) with {method} importance "
+                                         f"({model.upper()}, {cv_name})...")
+
+        def task(progress):
+            """The ranking itself (runs on the worker thread)."""
+            return fi.rank_features(data, labels, groups, build_cv(cv_name), method, model, level, repeats, progress)
+
+        def done(result):
+            """Stores and shows the new ranking."""
+            self.importance, self.importance_file = result, path
+            self._on_selection_mode_changed()
+            mean_f1 = 100 * np.mean(result.fold_scores)
+            self.lbl_importance_info.setText(
+                f"{len(result.names)} {result.level}s ranked by {result.method} importance ({result.decoder_key.upper()}) "
+                f"over {len(result.fold_scores)} folds - ranking model F1 {mean_f1:.1f}% "
+                f"(± {100 * np.std(result.fold_scores):.1f}).")
+            self.append_status_log("SUCCESS", f"Importance ranking done: top {result.level}s "
+                                              f"{', '.join(result.ranked().name[:5])}. Ranking model F1 {mean_f1:.1f}%.")
+
+        self._start_task(task, "Importance ranking:", done)
+
+    def _update_selection(self, *_):
+        """Applies the selection rule: fills the ranking table, the 'Selected' column and the summary."""
+        if self.importance is None:
+            self.selection = []
+            self.lbl_selection_summary.setText("")
+            self._update_training_selection_state()
+            return
+        mode = self.combo_selection_mode.currentData()
+        self.selection = self.importance.select(mode, self.spin_selection_value.value())
+        table = self.importance.ranked(top_k=max(len(self.selection), 1))
+        selected = set(self.selection)
+
+        widget = self.table_importance
+        widget.setSortingEnabled(False)
+        widget.setHorizontalHeaderItem(1, QTableWidgetItem("Channel" if self.importance.level == 'channel' else "Feature"))
+        widget.setHorizontalHeaderItem(5, QTableWidgetItem(f"In top-{max(len(self.selection), 1)} (% folds)"))
+        widget.setRowCount(len(table))
+        for row, rec in enumerate(table.itertuples(index=False)):
+            cells = [rec.rank, rec.name, round(rec.importance_pct, 4), round(rec.std_pct, 4),
+                     round(rec.cumulative_pct, 2), round(rec.in_top_k_pct, 1), rec.n_features,
+                     "\u2713" if rec.name in selected else ""]
+            for col, value in enumerate(cells):
+                item = QTableWidgetItem()
+                item.setData(Qt.DisplayRole, value)
+                if col == 1 or col == 7:
+                    item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+                if rec.name in selected:
+                    font = item.font(); font.setBold(True); item.setFont(font)
+                widget.setItem(row, col, item)
+        widget.setSortingEnabled(True)
+
+        covered = table.loc[table.name.isin(selected), 'importance_pct'].sum()
+        n_features = len(self.importance.features_of(self.selection))
+        self.lbl_selection_summary.setText(
+            f"Selected {len(self.selection)} of {len(table)} {self.importance.level}s "
+            f"({n_features} features), covering {covered:.1f}% of the total importance."
+            + ("" if self.selection else "  Nothing is selected - loosen the rule."))
+        self._update_training_selection_state()
+
+    def run_nested_evaluation(self):
+        """Compares each checked decoder with all channels vs the selection, selecting inside every training fold."""
+        if self.importance is None or not self.selection:
+            QMessageBox.warning(self, "Selection Needed", "Run a ranking and select at least one channel first.")
+            return
+        keys = [self.decoder_checklist.item(i).data(Qt.UserRole) for i in range(self.decoder_checklist.count())
+                if self.decoder_checklist.item(i).checkState() == Qt.Checked]
+        if not keys:
+            QMessageBox.warning(self, "Decoders Needed", "Check at least one decoder in step 1.")
+            return
+        try:
+            data, labels, groups = self.load_dataset_from_path(self.importance_file)
+        except Exception as e:
+            QMessageBox.critical(self, "Load Failed", str(e))
+            return
+        res = self.importance
+        mode, value = self.combo_selection_mode.currentData(), self.spin_selection_value.value()
+        repeats, cv_name = self.spin_importance_repeats.value(), self.combo_cv.currentText()
+        self.append_status_log("SYSTEM", f"Nested evaluation of the selection rule "
+                                         f"'{self.combo_selection_mode.currentText()} {value:g}' on {len(keys)} decoder(s)...")
+
+        def task(progress):
+            """The nested evaluation itself (runs on the worker thread)."""
+            return fi.nested_selection_evaluation(data, labels, groups, build_cv(cv_name), keys, res.method,
+                                                  res.decoder_key, res.level, mode, value, repeats, progress)
+
+        def done(result):
+            """Shows the per-decoder comparison and how stable the selection was across folds."""
+            summary, selections = result
+            self.table_nested.setVisible(True)
+            self.table_nested.setRowCount(len(summary))
+            for row, rec in enumerate(summary.itertuples(index=False)):
+                cells = [rec.decoder.upper(), rec.f1_all, rec.f1_selected, rec.auc_all, rec.auc_selected, rec.n_selected]
+                for col, v in enumerate(cells):
+                    item = QTableWidgetItem(v if isinstance(v, str) else ("-" if np.isnan(v) else f"{v:.1f}"))
+                    item.setTextAlignment(Qt.AlignCenter)
+                    self.table_nested.setItem(row, col, item)
+            counts = pd.Series([n for s in selections for n in s]).value_counts()
+            always = int((counts == len(selections)).sum())
+            self.append_status_log("SUCCESS", f"Nested evaluation done over {len(selections)} folds. "
+                                              f"{always} {res.level}(s) were selected in every fold.")
+            for rec in summary.itertuples(index=False):
+                self.append_status_log("INFO", f"{rec.decoder.upper()}: F1 {rec.f1_all:.1f}% (all) -> "
+                                               f"{rec.f1_selected:.1f}% (selected).")
+
+        self._start_task(task, "Nested evaluation:", done)
+
+    def save_importance_ranking(self):
+        """Writes the ranking table (with the current selection marked) to CSV."""
+        if self.importance is None:
+            return
+        suggested = f"importance_ranking_{datetime.now().strftime('%Y-%m-%d_%H%M%S')}.csv"
+        path, _ = QFileDialog.getSaveFileName(self, "Save Importance Ranking", suggested, "CSV Files (*.csv)")
+        if not path:
+            return
+        table = self.importance.ranked(top_k=max(len(self.selection), 1))
+        table['selected'] = table.name.isin(set(self.selection))
+        table.insert(1, 'level', self.importance.level)
+        table['method'] = self.importance.method
+        table['ranking_model'] = self.importance.decoder_key
+        table['dataset'] = os.path.basename(self.importance_file)
+        try:
+            write_csv(table, path)
+        except Exception as e:
+            QMessageBox.critical(self, "Save Failed", str(e))
+            return
+        self.append_status_log("SUCCESS", f"Importance ranking saved to: {path}")
+
+    def save_selection_list(self, selected=True):
+        """Saves the selected (or the excluded) channels as a channel list file (core.channel_lists)."""
+        if self.importance is None:
+            return
+        chosen = set(self.selection)
+        names = [n for n in self.importance.names if (n in chosen) == selected]
+        kind = "selected" if selected else "excluded"
+        if not names:
+            QMessageBox.information(self, "Nothing to Save", f"No {self.importance.level} is {kind}.")
+            return
+        suggested = f"{kind}_{self.importance.level}s_{datetime.now().strftime('%Y-%m-%d')}.json"
+        path, _ = QFileDialog.getSaveFileName(self, f"Save {kind.capitalize()} List", suggested, "JSON Files (*.json)")
+        if not path:
+            return
+        notes = (f"{kind.capitalize()} {self.importance.level}s from a {self.importance.method} importance ranking "
+                 f"({self.importance.decoder_key}) of {os.path.basename(self.importance_file)}, rule "
+                 f"'{self.combo_selection_mode.currentText()} {self.spin_selection_value.value():g}'.")
+        try:
+            saved = save_channel_list(path, names, notes=notes)
+        except Exception as e:
+            QMessageBox.critical(self, "Save Failed", str(e))
+            return
+        self.append_status_log("SUCCESS", f"Saved {len(saved)} {kind} {self.importance.level}(s) to: {path}")
+
+    def _update_training_selection_state(self):
+        """Enables step 4's 'train on selection' option when a non-empty selection exists."""
+        if not hasattr(self, 'chk_use_selection'):  # step 4 is built after step 3
+            return
+        has = bool(self.selection)
+        self.chk_use_selection.setEnabled(has)
+        if has:
+            n = len(self.importance.features_of(self.selection))
+            self.chk_use_selection.setText(f"Train on the {len(self.selection)} {self.importance.level}(s) selected "
+                                           f"in step 3 only ({n} features, from {os.path.basename(self.importance_file)})")
+        else:
+            self.chk_use_selection.setChecked(False)
+            self.chk_use_selection.setText("Train on the channels selected in step 3 only")
+        self._update_model_name_suffix()
+
+    def _update_model_name_suffix(self, *_):
+        """Adds or removes a '_sel<N>' suffix on the model name to match the training option."""
+        name = self.txt_model_filename.text()
+        base = name.rsplit('_sel', 1)[0] if '_sel' in name else name
+        if self.chk_use_selection.isChecked() and self.selection and base:
+            self.txt_model_filename.setText(f"{base}_sel{len(self.selection)}")
+        else:
+            self.txt_model_filename.setText(base)
 
     def append_status_log(self, status_level, message):
         """Appends a timestamped, colour-coded line to the log console.
@@ -266,10 +729,10 @@ class DecoderTrainingTab(QWidget):
     def execute_comparative_evaluations(self):
         """Cross-validates each checked decoder on each listed dataset file.
 
-        Uses LeaveOneGroupOut (groups = run) or a default StratifiedShuffleSplit,
-        storing mean macro F1 and ROC AUC (in %) per file/decoder. ROC AUC uses
-        predict_proba when available, else the hard predictions. Files that fail
-        to load are logged and skipped; decoders that raise are silently skipped.
+        Uses core.decoders.build_cv (leave-one-run-out, or 10 seeded stratified
+        shuffle splits) and score_fold, storing mean macro F1 and ROC AUC (in %)
+        per file/decoder. Files that fail to load and decoders that raise are
+        logged and skipped.
         """
         file_count = self.data_files_list.count()
         if file_count == 0:
@@ -321,20 +784,12 @@ class DecoderTrainingTab(QWidget):
 
                 try:
                     pipeline = decoder_selection(preprocessing=True, selected_method=decoder)
-                    cv = LeaveOneGroupOut() if cv_method == "leaveonegroupout" else StratifiedShuffleSplit()
+                    cv = build_cv(cv_method)
                     f_score_res, roc_auc_res = [], []
 
                     for train_idx, test_idx in cv.split(data, labels, groups=groups):
                         pipeline.fit(data.iloc[train_idx], labels.iloc[train_idx])
-                        y_pred = pipeline.predict(data.iloc[test_idx])
-
-                        try:
-                            y_score = pipeline.predict_proba(data.iloc[test_idx])[:, 1]
-                            roc_auc = roc_auc_score(labels.iloc[test_idx], y_score)
-                        except (AttributeError, IndexError):
-                            roc_auc = roc_auc_score(labels.iloc[test_idx], y_pred)
-
-                        f1 = f1_score(labels.iloc[test_idx], y_pred, average='macro')
+                        f1, roc_auc = score_fold(pipeline, data.iloc[test_idx], labels.iloc[test_idx])
                         roc_auc_res.append(roc_auc)
                         f_score_res.append(f1)
 
@@ -350,7 +805,7 @@ class DecoderTrainingTab(QWidget):
                     })
 
                 except Exception as e:
-                    pass  # skip decoders that fail on this dataset
+                    self.append_status_log("WARNING", f"{decoder.upper()} skipped on '{file_name}': {e}")
                 
                 step_counter += 1
 
@@ -443,13 +898,20 @@ class DecoderTrainingTab(QWidget):
 
         clean_file_root = os.path.splitext(file_name)[0].replace(" ", "_")
         self.txt_model_filename.setText(f"model_{decoder}_{clean_file_root}")
+        self._update_model_name_suffix()
         self.btn_train_save.setEnabled(True)
+
+        path_index = self.combo_importance_file.findData(self.table_results.item(target_row, 4).text())
+        if path_index >= 0 and self.importance is None:
+            self.combo_importance_file.setCurrentIndex(path_index)
 
     def execute_final_training_and_export(self):
         """Fits the chosen decoder on the selected row's full dataset and saves it.
 
-        The fitted pipeline is written with joblib to ./decoders/<model name>.pkl
-        (relative to the current working directory).
+        With 'Train on the channels selected in step 3' checked, the pipeline
+        starts with a ColumnSelector of the selected features, so the saved model
+        keeps its selection. The fitted pipeline is written with joblib to
+        ./decoders/<model name>.pkl (relative to the current working directory).
         """
         selected_ranges = self.table_results.selectedRanges()
         if not selected_ranges: return
@@ -471,11 +933,26 @@ class DecoderTrainingTab(QWidget):
         self.btn_train_save.setEnabled(False)
         self.append_status_log("SYSTEM", f"Starting full-set production training for model '{decoder.upper()}' using file: {os.path.basename(file_path)}...")
 
+        feature_columns = None
+        if self.chk_use_selection.isChecked() and self.selection:
+            feature_columns = self.importance.features_of(self.selection)
+            if os.path.abspath(file_path) != os.path.abspath(self.importance_file) and QMessageBox.question(
+                    self, "Different Dataset",
+                    f"The selection was ranked on '{os.path.basename(self.importance_file)}' but you are training "
+                    f"on '{os.path.basename(file_path)}'. Train anyway?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                self.btn_train_save.setEnabled(True)
+                return
+
         try:
             data, labels, _ = self.load_dataset_from_path(file_path)
 
-            production_pipeline = decoder_selection(preprocessing=True, selected_method=decoder)
+            production_pipeline = decoder_selection(preprocessing=True, selected_method=decoder,
+                                                    feature_columns=feature_columns)
             production_pipeline.fit(data, labels)
+            if feature_columns is not None:
+                self.append_status_log("INFO", f"Trained on {len(self.selection)} selected "
+                                               f"{self.importance.level}(s) ({len(feature_columns)} features).")
 
             joblib.dump(production_pipeline, export_target_path)
             
