@@ -1,0 +1,27 @@
+[project]
+name = "rt-fnris"
+version = "0.1.0"
+description = "Real-time fNIRS and physiological signal preprocessing, decoder training and neurofeedback toolbox (PyQt5 + LSL)"
+readme = "README.md"
+authors = [
+    { name = "najemabdennour", email = "najemabdennour@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "joblib>=1.2",
+    "matplotlib>=3.6",
+    "numpy>=1.23",
+    "pandas>=1.5",
+    "pygame>=2.1",
+    "pylsl>=1.16",
+    "pyqt5>=5.15,<6.0",
+    "scikit-learn>=1.1",
+    "scipy>=1.9",
+]
+
+[project.scripts]
+rt-fnris = "rt_fnris:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
