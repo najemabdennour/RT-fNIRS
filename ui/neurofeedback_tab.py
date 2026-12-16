@@ -709,7 +709,6 @@ class NeurofeedbackTab(QWidget):
             'high_cut': float(self.txt_high_cut.text()),
             'fs': float(self.txt_fs.text()),
             'butterworth_order': defaults.get('butterworth_order', 5),
-            'detrend_batches': defaults.get('detrend_batches', 10),
             'mbll_wavelengths': defaults.get('mbll_wavelengths', [735, 850]),
             'extinction_coefficients': defaults.get('extinction_coefficients', {}),
             'scaler_type': self.combo_scaler_type.currentText(),

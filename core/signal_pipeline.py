@@ -26,6 +26,7 @@ from core.math_kernel import (
     optical_density,
     short_channel_regression,
     tddr,
+    linear_detrend,
 )
 
 # Documents the order that makes physical sense by default (OD conversion ->
@@ -581,32 +582,20 @@ class SignalPreprocessor:
 
     def _step_detrend(self, data, params, excluded_cols):
         """
-        Piecewise linear detrending of every signal column (nilearn's _detrend).
+        Linear detrending of every signal column: removes each channel's
+        least-squares straight line (offset and slope) over the whole buffer
+        (math_kernel.linear_detrend, all channels in one pass).
 
-        params:
-          'detrend_batches' (default 10): number of batches, capped at the
-              number of rows.
-        Returns a detrended copy. Skipped (with a log message)
-        if nilearn is not installed or detrending fails.
+        No params. Returns a detrended copy; on failure the data passes
+        through unchanged with a warning.
         """
-        d_batches = params.get('detrend_batches', 10)
         signal_cols = [c for c in data.columns if c not in excluded_cols]
-
         if signal_cols:
             try:
-                from nilearn.signal import _detrend
-            except ImportError:
-                self.log("[WARNING] 'nilearn' library not discovered. Skipping detrend pass.")
-                return data
-            try:
-                # Clamp batch count to buffer length so short real-time trial
-                # buffers don't blow up on a batch size sized for full sessions.
-                n_batches = min(d_batches, max(1, len(data)))
-                self.log(f"[Pipeline Engine] Executing linear batch detrending passes...")
-                detrended_signals = _detrend(data[signal_cols], inplace=False, type='linear', n_batches=n_batches)
-                data = _with_columns(data, signal_cols, detrended_signals)
+                self.log("[Pipeline Engine] Executing linear detrending...")
+                data = _with_columns(data, signal_cols, linear_detrend(data[signal_cols].values))
             except Exception as e:
-                self.log(f"[WARNING] Detrend pass skipped: {e}")
+                self.warn(f"Detrend pass SKIPPED: {e}. Data passed through without detrending.")
         return data
 
     def _step_scaling(self, data, params, excluded_cols):

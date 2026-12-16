@@ -63,9 +63,6 @@ DEFAULT_PREPROC_CONFIG = {
     "filter_high_band": 0.5,            # High cut-off frequency (Hz)
     "butterworth_order": 5,             # Butterworth filter order (applied zero-phase)
 
-    # Detrending
-    "detrend_batches": 10,              # Number of batches for piecewise linear detrending
-
     # Feature Scaling ('standard' or 'minmax')
     "scaling": True,
     "scaler_type": "standard",

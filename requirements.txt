@@ -27,8 +27,3 @@ pylsl>=1.16
 # --- Experiment Design tab (pygame paradigm runner) ---
 pygame>=2.1
 
-# --- Optional ---
-# nilearn is only used by the offline/real-time 'detrend' pipeline step.
-# If it isn't installed, that step is skipped with a logged warning instead
-# of failing - install it only if you need nilearn-based linear detrending.
-# nilearn>=0.10

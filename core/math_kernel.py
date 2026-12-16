@@ -263,3 +263,27 @@ def tddr(signals, fs):
     low_corrected -= low_corrected.mean(axis=0)
     out = low_corrected + high + mean
     return out[:, 0] if one_dim else out
+
+
+def linear_detrend(signals):
+    """
+    Removes each column's least-squares straight line (offset and slope)
+    over the whole buffer; rows are samples, columns are channels.
+
+    The standard linear detrend (same result as scipy.signal.detrend with
+    type='linear', axis=0), computed as one projection on a centred,
+    unit-norm time regressor: x - t (t^T x) after mean removal. A single
+    sample is returned unchanged rather than zeroed.
+
+    Returns a new float array; the input is not modified.
+    """
+    x = np.array(signals, dtype=float)  # always a copy
+    n = x.shape[0]
+    if n < 2:
+        return x
+    x -= x.mean(axis=0)
+    t = np.arange(n, dtype=float)
+    t -= t.mean()
+    t /= np.sqrt(t @ t)
+    x -= np.outer(t, t @ x)
+    return x
