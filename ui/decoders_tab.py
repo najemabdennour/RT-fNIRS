@@ -4,6 +4,8 @@ ranks feature / channel importance and selects channels from it, and
 trains/exports the chosen decoder (optionally on the selected channels).
 """
 import os
+import html
+import time
 from datetime import datetime
 import pandas as pd
 import numpy as np
@@ -14,12 +16,14 @@ from PyQt5.QtWidgets import (
     QLineEdit, QPushButton, QCheckBox, QGroupBox, QTextEdit, \
     QFileDialog, QMessageBox, QApplication, QComboBox, QProgressDialog,
     QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView,
-    QScrollArea, QFrame, QListWidget, QListWidgetItem, QDoubleSpinBox, QSpinBox
+    QScrollArea, QFrame, QListWidget, QListWidgetItem, QDoubleSpinBox, QSpinBox, QProgressBar
 )
-from PyQt5.QtCore import Qt, QThread, pyqtSignal
+from PyQt5.QtCore import Qt, QThread, QTimer, pyqtSignal
 
 import config
-from core.decoders import decoder_selection, DECODER_REGISTRY, TREE_DECODERS, build_cv, score_fold
+from core.decoders import (decoder_selection, DECODER_REGISTRY, TREE_DECODERS, build_cv,
+                           cross_validate_decoder, EvaluationCancelled, parallel_fold_jobs,
+                           set_fit_n_jobs)
 from core import feature_importance as fi
 from core.channel_lists import save_channel_list
 from core.io_utils import read_csv, write_csv
@@ -62,6 +66,136 @@ class _TaskWorker(QThread):
         self.cancelled = True
 
 
+def _format_duration(seconds):
+    """Formats seconds as m:ss (or h:mm:ss)."""
+    seconds = int(max(0, seconds))
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+class _EvaluationWorker(QThread):
+    """
+    Step 2 off the GUI thread: cross-validates every decoder on every file,
+    fold by fold (core.decoders.cross_validate_decoder), reporting the phase,
+    each fold's scores, warnings and each decoder's result as it goes.
+    With parallel=True the folds of a decoder run at once in worker
+    processes (one per fold, up to the CPU count). cancel() stops at the
+    next fold boundary (a fit in progress cannot be interrupted).
+    """
+    phase = pyqtSignal(float, str)       # overall fraction done (0-1), what is running now
+    log = pyqtSignal(str, str)           # level, message for the console
+    result = pyqtSignal(dict)            # one finished (file, decoder) record
+    finished_all = pyqtSignal(bool)      # True when cancelled
+
+    def __init__(self, file_paths, decoders, cv_method, loader, parallel=False):
+        """Stores the jobs; loader(path, log_callback) -> (data, labels, groups)."""
+        super().__init__()
+        self.file_paths, self.decoders, self.cv_method, self.loader = list(file_paths), list(decoders), cv_method, loader
+        self.parallel = parallel
+        self.cancelled = False
+
+    def cancel(self):
+        """Asks the evaluation to stop after the current fold."""
+        self.cancelled = True
+
+    def run(self):
+        """Loops over files and decoders; emits finished_all(cancelled) at the end."""
+        n_files, n_dec = len(self.file_paths), len(self.decoders)
+        try:
+            for fi_idx, path in enumerate(self.file_paths):
+                name = os.path.basename(path)
+                file_tag = f"File {fi_idx + 1}/{n_files}"
+                self.phase.emit(fi_idx / n_files, f"{file_tag} · loading '{name}'...")
+                self.log.emit("INFO", f"{file_tag}: loading '{name}'...")
+                try:
+                    t0 = time.perf_counter()
+                    data, labels, groups = self.loader(path, lambda m: self.log.emit("WARNING", m))
+                except Exception as e:
+                    self.log.emit("ERROR", f"Skipped file '{name}': {e}")
+                    continue
+                classes = ", ".join(f"{k}: {v}" for k, v in labels.value_counts().sort_index().items())
+                n_folds = build_cv(self.cv_method).get_n_splits(data, labels, groups=groups)
+                n_jobs = parallel_fold_jobs(n_folds) if self.parallel else 1
+                mode = (f"parallel on {n_jobs} of {os.cpu_count()} cores" if n_jobs > 1 else "one fold at a time")
+                self.log.emit("INFO", f"{file_tag}: {len(data)} samples × {data.shape[1]} features, "
+                                      f"{len(np.unique(groups))} run(s), classes {{{classes}}} - "
+                                      f"{n_folds} {self.cv_method} folds, {mode} "
+                                      f"(loaded in {time.perf_counter() - t0:.1f} s).")
+
+                for dec_idx, decoder in enumerate(self.decoders):
+                    if self.cancelled:
+                        raise EvaluationCancelled()
+                    self._run_decoder(path, name, data, labels, groups, decoder, n_jobs,
+                                      unit=fi_idx * n_dec + dec_idx, n_units=n_files * n_dec,
+                                      tag=f"{file_tag} · Decoder {dec_idx + 1}/{n_dec} · {decoder.upper()}")
+            self.finished_all.emit(False)
+        except EvaluationCancelled:
+            self.finished_all.emit(True)
+        except Exception as e:  # never let the thread die silently
+            self.log.emit("ERROR", f"Evaluation stopped: {type(e).__name__}: {e}")
+            self.finished_all.emit(False)
+
+    def _run_decoder(self, path, name, data, labels, groups, decoder, n_jobs, unit, n_units, tag):
+        """Cross-validates one decoder on one file, emitting fold progress, warnings and the result."""
+        def where(info):
+            """Which data a fold tests on."""
+            if self.cv_method == "leaveonegroupout":
+                return f"test run {', '.join(map(str, info['test_groups']))}"
+            return "random split"
+
+        def on_fold(phase, fold, n_folds, info):
+            """Translates fold events into progress text and console lines."""
+            done = info['n_done']
+            if phase == 'fit':
+                self.phase.emit((unit + done / n_folds) / n_units,
+                                f"{tag}\nFold {fold}/{n_folds} ({where(info)}) · fitting on {info['n_train']} "
+                                f"samples, then scoring {info['n_test']} held-out samples...")
+            elif phase == 'start':
+                self.phase.emit(unit / n_units,
+                                f"{tag}\nRunning {n_folds} folds in parallel on {info['n_jobs']} cores "
+                                f"(~{info['n_train']} training samples each) · 0/{n_folds} done...")
+            else:
+                auc = "-" if np.isnan(info['auc']) else f"{100 * info['auc']:.1f}%"
+                n_warn = sum(info['warnings'].values())
+                self.log.emit("FOLD", f"{decoder.upper()} fold {fold}/{n_folds} ({where(info)}; "
+                                      f"{info['n_train']} train / {info['n_test']} test): "
+                                      f"F1 {100 * info['f1']:.1f}%, AUC {auc}, fit {info['fit_s']:.2f} s"
+                                      + (f", {n_warn} warning(s)" if n_warn else ""))
+                text = (f"{tag}\n{done}/{n_folds} folds done (last: fold {fold}, F1 {100 * info['f1']:.1f}%)"
+                        + (f" · {n_jobs} running in parallel" if n_jobs > 1 and done < n_folds else ""))
+                self.phase.emit((unit + done / n_folds) / n_units, text)
+            return not self.cancelled
+
+        t0 = time.perf_counter()
+        try:
+            folds = cross_validate_decoder(decoder, data, labels, groups, self.cv_method, on_fold, n_jobs=n_jobs)
+        except EvaluationCancelled:
+            raise
+        except Exception as e:
+            self.log.emit("WARNING", f"{decoder.upper()} skipped on '{name}': {type(e).__name__}: {e}")
+            return
+        f1 = np.array([r['f1'] for r in folds]) * 100
+        auc = np.array([r['auc'] for r in folds]) * 100
+        record = {'file_name': name, 'file_path': path, 'decoder': decoder,
+                  'f1': float(f1.mean()), 'f1_std': float(f1.std()),
+                  'auc': float(np.nanmean(auc)) if np.isfinite(auc).any() else float('nan'),
+                  'n_folds': len(folds), 'seconds': time.perf_counter() - t0}
+        self.log.emit("SUCCESS", f"{decoder.upper()} on '{name}': F1 {record['f1']:.1f}% (± {record['f1_std']:.1f}), "
+                                 f"AUC {record['auc']:.1f}% over {len(folds)} folds in {record['seconds']:.1f} s.")
+        # Caught warnings: one line per distinct warning, with how many folds raised it.
+        per_warning = {}
+        for r in folds:
+            for text, count in r['warnings'].items():
+                n_f, n_total = per_warning.get(text, (0, 0))
+                per_warning[text] = (n_f + 1, n_total + count)
+        for text, (n_f, n_total) in per_warning.items():
+            self.log.emit("WARNING", f"{decoder.upper()} on '{name}': {text} "
+                                     f"(in {n_f}/{len(folds)} folds" + (f", {n_total}×)" if n_total != n_f else ")"))
+        record['warnings'] = sum(n for _, n in per_warning.values())
+        self.result.emit(record)
+
+
 class DecoderTrainingTab(QWidget):
     """Decoder benchmarking and training workspace.
 
@@ -78,7 +212,10 @@ class DecoderTrainingTab(QWidget):
         self.importance = None        # core.feature_importance.ImportanceResult of the last ranking
         self.importance_file = None   # dataset file that ranking was computed on
         self.selection = []           # currently selected items (channels or features), best first
-        self._worker = None
+        self._worker = None           # step-3 task worker
+        self._eval_worker = None      # step-2 evaluation worker
+        self._eval_started = 0.0
+        self._eval_fraction = 0.0
 
         self.init_ui()
 
@@ -132,6 +269,16 @@ class DecoderTrainingTab(QWidget):
         self.combo_cv = QComboBox()
         self.combo_cv.addItems(["leaveonegroupout", "stratifiedshufflesplit"])
         cv_grid.addWidget(self.combo_cv, 0, 1)
+        cv_grid.addWidget(QLabel("Fold Execution:"), 1, 0)
+        self.combo_fold_execution = QComboBox()
+        self.combo_fold_execution.addItem("Ask before each evaluation", "ask")
+        self.combo_fold_execution.addItem(f"Parallel (one fold per core, up to {os.cpu_count()} cores)", "parallel")
+        self.combo_fold_execution.addItem("Sequential (one fold at a time)", "sequential")
+        self.combo_fold_execution.setToolTip(
+            "Parallel runs the folds of each decoder at the same time in separate processes - "
+            "several times faster on large files, with the same results (up to floating-point differences), but it keeps the CPU busy "
+            "and uses more memory. Applies to step 2.")
+        cv_grid.addWidget(self.combo_fold_execution, 1, 1)
         data_layout.addLayout(cv_grid)
 
         # Every registered decoder, checked by default; unchecked ones are skipped.
@@ -172,8 +319,40 @@ class DecoderTrainingTab(QWidget):
         self.btn_run_eval.clicked.connect(self.execute_comparative_evaluations)
         results_layout.addWidget(self.btn_run_eval)
 
+        # Inline, non-blocking progress panel (the rest of the app stays usable while it runs).
+        self.eval_progress_panel = QFrame()
+        panel_layout = QVBoxLayout(self.eval_progress_panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        panel_layout.setSpacing(6)
+        self.lbl_eval_phase = QLabel("")
+        self.lbl_eval_phase.setWordWrap(True)
+        panel_layout.addWidget(self.lbl_eval_phase)
+        self.bar_eval = QProgressBar()
+        self.bar_eval.setRange(0, 1000)
+        self.bar_eval.setFormat("%p%")
+        panel_layout.addWidget(self.bar_eval)
+        timing_row = QHBoxLayout()
+        self.lbl_eval_timing = QLabel("")
+        set_role(self.lbl_eval_timing, "muted")
+        timing_row.addWidget(self.lbl_eval_timing, stretch=1)
+        self.btn_abort_eval = QPushButton("Abort Evaluation")
+        set_role(self.btn_abort_eval, "danger")
+        self.btn_abort_eval.setToolTip("Stops after the current fold (a model being fitted cannot be interrupted; "
+                                       "parallel folds already running finish in the background).")
+        self.btn_abort_eval.clicked.connect(self.abort_comparative_evaluations)
+        timing_row.addWidget(self.btn_abort_eval)
+        panel_layout.addLayout(timing_row)
+        self.chk_log_folds = QCheckBox("Log every fold's scores to the console")
+        self.chk_log_folds.setChecked(True)
+        panel_layout.addWidget(self.chk_log_folds)
+        self.eval_progress_panel.setVisible(False)
+        results_layout.addWidget(self.eval_progress_panel)
+        self._eval_timer = QTimer(self)
+        self._eval_timer.setInterval(1000)
+        self._eval_timer.timeout.connect(self._update_eval_timing)
+
         self.table_results = QTableWidget(0, 5)
-        self.table_results.setHorizontalHeaderLabels(["Target File Name", "Decoder Architecture", "F1-Score (Macro)", "ROC AUC", "Full Absolute Path"])
+        self.table_results.setHorizontalHeaderLabels(["Target File Name", "Decoder Architecture", "F1-Score (Macro, ± std)", "ROC AUC", "Full Absolute Path"])
         self.table_results.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table_results.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table_results.verticalHeader().setVisible(True)
@@ -257,6 +436,9 @@ class DecoderTrainingTab(QWidget):
         master_layout.addWidget(log_group, stretch=5)
 
         self.append_status_log("SYSTEM", "Decoder Orchestration Workspace initialized safely. Load data files above to begin benchmarking loops.")
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._stop_workers)
 
     # --- Step 3: feature / channel importance ---
 
@@ -665,19 +847,22 @@ class DecoderTrainingTab(QWidget):
         else:
             self.txt_model_filename.setText(base)
 
-    def append_status_log(self, status_level, message):
+    def append_status_log(self, status_level, message, flush=True):
         """Appends a timestamped, colour-coded line to the log console.
 
         Args:
             status_level: One of SYSTEM, SUCCESS, WARNING, ERROR, INFO (sets the colour).
-            message: Text to log.
+            message: Text to log (plain text; HTML is escaped).
+            flush: repaint immediately (needed during GUI-thread work such as
+                training; off for lines coming from a worker thread's signals).
         """
         timestamp = datetime.now().strftime('%H:%M:%S')
         color_map = {"SYSTEM": "#0099ff", "SUCCESS": "#00ff66", "WARNING": "#ffaa00", "ERROR": "#ff3333", "INFO": "#ffffff"}
         color = color_map.get(status_level, "#ffffff")
-        html_msg = f"<span style='color: #666666;'>[{timestamp}]</span> <span style='color: {color}; font-weight: bold;'>[{status_level}]</span> <span style='color: #dcdcdc;'>{message}</span>"
+        html_msg = f"<span style='color: #666666;'>[{timestamp}]</span> <span style='color: {color}; font-weight: bold;'>[{status_level}]</span> <span style='color: #dcdcdc; white-space: pre-wrap;'>{html.escape(str(message))}</span>"
         self.txt_console_logs.append(html_msg)
-        QApplication.processEvents()
+        if flush:
+            QApplication.processEvents()
 
     def _set_all_decoder_checks(self, state):
         """Sets every item in the decoder checklist to the given Qt check state."""
@@ -698,8 +883,11 @@ class DecoderTrainingTab(QWidget):
                     self.data_files_list.addItem(path)
                     self.append_status_log("INFO", f"Registered dataset target array: {os.path.basename(path)}")
 
-    def load_dataset_from_path(self, file_path):
+    def load_dataset_from_path(self, file_path, log_callback=None):
         """Loads a preprocessed CSV and splits it into features, labels and CV groups.
+
+        log_callback(message) receives load warnings (default: the console;
+        worker threads pass their own, since widgets are GUI-thread only).
 
         Returns:
             (data, labels, groups): features with config.NON_SIGNAL_COLUMNS dropped,
@@ -712,7 +900,9 @@ class DecoderTrainingTab(QWidget):
         if not os.path.exists(file_path):
             raise FileNotFoundError(f"Selected file targets missing on system: {file_path}")
             
-        loaded_data = read_csv(file_path, log_callback=lambda m: self.append_status_log("WARNING", m))
+        if log_callback is None:
+            log_callback = lambda m: self.append_status_log("WARNING", m)
+        loaded_data = read_csv(file_path, log_callback=log_callback)
         
         if "target" not in loaded_data.columns or "run" not in loaded_data.columns:
             raise KeyError("Invalid internal file structure. Data must contain explicit columns labeled 'target' and 'run'.")
@@ -727,12 +917,14 @@ class DecoderTrainingTab(QWidget):
         return data, labels, groups
 
     def execute_comparative_evaluations(self):
-        """Cross-validates each checked decoder on each listed dataset file.
+        """Starts cross-validating each checked decoder on each listed dataset file, on a background thread.
 
-        Uses core.decoders.build_cv (leave-one-run-out, or 10 seeded stratified
-        shuffle splits) and score_fold, storing mean macro F1 and ROC AUC (in %)
-        per file/decoder. Files that fail to load and decoders that raise are
-        logged and skipped.
+        Uses core.decoders.cross_validate_decoder (build_cv: leave-one-run-out,
+        or 10 seeded stratified shuffle splits; score_fold per fold), storing
+        mean macro F1 (± std across folds) and ROC AUC (in %) per file/decoder.
+        Progress (file, decoder, fold and phase) shows in an inline panel and
+        the console; results fill the table as each decoder finishes. Files
+        that fail to load and decoders that raise are logged and skipped.
         """
         file_count = self.data_files_list.count()
         if file_count == 0:
@@ -748,74 +940,141 @@ class DecoderTrainingTab(QWidget):
             QMessageBox.warning(self, "Decoders Needed", "Select at least one decoder from the checklist before running evaluations.")
             return
 
+        parallel = self._confirm_parallel_folds()
+        if parallel is None:
+            return
+
         cv_method = self.combo_cv.currentText()
         self.evaluation_results.clear()
         self.table_results.setRowCount(0)
         self.btn_save_csv.setEnabled(False)
-        
         self.btn_run_eval.setEnabled(False)
-        self.append_status_log("SYSTEM", f"Starting cross-validation sequence across {file_count} dataset target(s) and {len(classifiers)} selected decoder(s)...")
+        self.btn_abort_eval.setEnabled(True)
+        self.append_status_log("SYSTEM", f"Starting cross-validation ({cv_method}) across {file_count} dataset(s) and "
+                                         f"{len(classifiers)} decoder(s) on a background thread - the rest of the app stays usable.")
 
-        progress = QProgressDialog("Calculating validation scoring matrices...", "Abort Process", 0, file_count * len(classifiers), self)
-        progress.setWindowModality(Qt.WindowModal)
-        progress.show()
+        paths = [self.data_files_list.item(i).text() for i in range(file_count)]
+        worker = _EvaluationWorker(paths, classifiers, cv_method, self.load_dataset_from_path, parallel=parallel)
+        worker.phase.connect(self._on_eval_phase)
+        worker.log.connect(self._on_eval_log)
+        worker.result.connect(self._on_eval_result)
+        worker.finished_all.connect(self._on_eval_finished)
+        self._eval_worker = worker
+        self._eval_started, self._eval_fraction = time.monotonic(), 0.0
+        self.bar_eval.setValue(0)
+        self.lbl_eval_phase.setText("Starting...")
+        self.lbl_eval_timing.setText("")
+        self.eval_progress_panel.setVisible(True)
+        self._eval_timer.start()
+        worker.start()
 
-        step_counter = 0
-        
-        for i in range(file_count):
-            file_path = self.data_files_list.item(i).text()
-            file_name = os.path.basename(file_path)
-            
-            self.append_status_log("INFO", f"Parsing target arrays inside file: '{file_name}'...")
-            try:
-                data, labels, groups = self.load_dataset_from_path(file_path)
-            except Exception as e:
-                self.append_status_log("ERROR", f"Bypassed tracking file '{file_name}': {str(e)}")
-                continue
+    def _confirm_parallel_folds(self):
+        """
+        Returns True (parallel folds), False (sequential) or None (cancelled),
+        following the 'Fold Execution' setting; 'Ask' asks the user, with an
+        option to remember the answer in that setting.
+        """
+        mode = self.combo_fold_execution.currentData()
+        if mode != "ask":
+            return mode == "parallel"
+        cores = os.cpu_count() or 1
+        if cores <= 1:
+            return False
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Run Folds in Parallel?")
+        box.setText(f"Run the cross-validation folds in parallel on up to {cores} CPU cores?")
+        box.setInformativeText(
+            "Each decoder's folds then run at the same time in separate processes: several times faster "
+            "on large files, with the same results (up to tiny floating-point differences). The computer will be busy (avoid running a live "
+            "neurofeedback session meanwhile) and memory use grows with the number of cores.\n\n"
+            "Parallel: use the cores.  Sequential: one fold at a time.")
+        btn_parallel = box.addButton("Parallel", QMessageBox.AcceptRole)
+        btn_sequential = box.addButton("Sequential", QMessageBox.RejectRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(btn_parallel)
+        remember = QCheckBox("Remember my choice (change it under 'Fold Execution' in step 1)")
+        box.setCheckBox(remember)
+        box.exec_()
+        clicked = box.clickedButton()
+        if clicked not in (btn_parallel, btn_sequential):
+            return None
+        parallel = clicked is btn_parallel
+        if remember.isChecked():
+            self.combo_fold_execution.setCurrentIndex(
+                self.combo_fold_execution.findData("parallel" if parallel else "sequential"))
+        return parallel
 
-            for decoder in classifiers:
-                if progress.wasCanceled():
-                    self.append_status_log("WARNING", "Evaluation routine interrupted by operator command.")
-                    break
-                
-                progress.setLabelText(f"Evaluating {decoder.upper()} on file:\n{file_name}")
-                progress.setValue(step_counter)
-                QApplication.processEvents()
+    def abort_comparative_evaluations(self):
+        """Asks the running evaluation to stop after its current fold."""
+        if self._eval_worker is not None and self._eval_worker.isRunning():
+            self._eval_worker.cancel()
+            self.btn_abort_eval.setEnabled(False)
+            self.lbl_eval_phase.setText(self.lbl_eval_phase.text() + "\nAborting after the current fold...")
+            self.append_status_log("WARNING", "Abort requested - stopping after the current fold.")
 
-                try:
-                    pipeline = decoder_selection(preprocessing=True, selected_method=decoder)
-                    cv = build_cv(cv_method)
-                    f_score_res, roc_auc_res = [], []
+    def _on_eval_phase(self, fraction, text):
+        """Shows the evaluation's current phase and overall progress."""
+        self._eval_fraction = fraction
+        self.bar_eval.setValue(int(round(fraction * 1000)))
+        if self.btn_abort_eval.isEnabled():  # keep the 'aborting' note once requested
+            self.lbl_eval_phase.setText(text)
+        self._update_eval_timing()
 
-                    for train_idx, test_idx in cv.split(data, labels, groups=groups):
-                        pipeline.fit(data.iloc[train_idx], labels.iloc[train_idx])
-                        f1, roc_auc = score_fold(pipeline, data.iloc[test_idx], labels.iloc[test_idx])
-                        roc_auc_res.append(roc_auc)
-                        f_score_res.append(f1)
+    def _update_eval_timing(self):
+        """Shows elapsed time and a linear estimate of the time remaining."""
+        elapsed = time.monotonic() - self._eval_started
+        text = f"Elapsed {_format_duration(elapsed)}"
+        if self._eval_fraction > 0.02:
+            text += f" · about {_format_duration(elapsed * (1 - self._eval_fraction) / self._eval_fraction)} remaining"
+        self.lbl_eval_timing.setText(text)
 
-                    mean_f1 = np.mean(f_score_res) * 100
-                    mean_auc = np.mean(roc_auc_res) * 100
+    def _on_eval_log(self, level, message):
+        """Writes worker messages to the console (fold lines only when enabled)."""
+        if level == "FOLD":
+            if self.chk_log_folds.isChecked():
+                self.append_status_log("INFO", "    " + message, flush=False)
+            return
+        self.append_status_log(level, message, flush=False)
 
-                    self.evaluation_results.append({
-                        'file_name': file_name,
-                        'file_path': file_path,
-                        'decoder': decoder,
-                        'f1': mean_f1,
-                        'auc': mean_auc
-                    })
+    def _on_eval_result(self, record):
+        """Adds one finished (file, decoder) result to the table, kept sorted by F1."""
+        self.evaluation_results.append(record)
+        self.populate_and_sort_results_matrix(final=False)
 
-                except Exception as e:
-                    self.append_status_log("WARNING", f"{decoder.upper()} skipped on '{file_name}': {e}")
-                
-                step_counter += 1
-
-        progress.close()
-        self.populate_and_sort_results_matrix()
+    def _on_eval_finished(self, cancelled):
+        """Hides the progress panel, logs the outcome and finalizes the table."""
+        self._eval_timer.stop()
+        elapsed = _format_duration(time.monotonic() - self._eval_started)
+        self.eval_progress_panel.setVisible(False)
         self.btn_run_eval.setEnabled(True)
+        if cancelled:
+            self.append_status_log("WARNING", f"Evaluation aborted after {elapsed}; "
+                                              f"{len(self.evaluation_results)} result(s) kept.")
+        else:
+            self.append_status_log("SYSTEM", f"Evaluation finished in {elapsed}.")
+        self.populate_and_sort_results_matrix(final=True)
 
-    def populate_and_sort_results_matrix(self):
-        """Sorts results by F1 (descending), fills the results table and selects the top row."""
+    def _stop_workers(self):
+        """On application exit: asks running workers to stop and waits briefly for them."""
+        for worker in (self._eval_worker, self._worker):
+            if worker is not None and worker.isRunning():
+                worker.cancel()
+                worker.wait(10000)
+
+    def populate_and_sort_results_matrix(self, final=True):
+        """Sorts results by F1 (descending) and fills the results table.
+
+        With final=True (the run is over) also logs the best configuration,
+        selects the top row and enables the CSV export.
+        """
         self.evaluation_results.sort(key=lambda x: x['f1'], reverse=True)
+        selected = self.table_results.selectedRanges()
+        selected_key = None
+        if selected and not final:
+            row = selected[0].topRow()
+            selected_key = (self.table_results.item(row, 4).text(), self.table_results.item(row, 1).text().lower())
+        self.table_results.blockSignals(True)
         
         self.table_results.setRowCount(len(self.evaluation_results))
         for idx, record in enumerate(self.evaluation_results):
@@ -823,8 +1082,12 @@ class DecoderTrainingTab(QWidget):
             
             item_file = QTableWidgetItem(record['file_name'])
             item_decoder = QTableWidgetItem(record['decoder'].upper())
-            item_f1 = QTableWidgetItem(f"{record['f1']:.2f}%")
-            item_auc = QTableWidgetItem(f"{record['auc']:.2f}%")
+            f1_text = f"{record['f1']:.2f}%"
+            if 'f1_std' in record:
+                f1_text += f" ± {record['f1_std']:.1f}"
+            item_f1 = QTableWidgetItem(f1_text)
+            item_auc = QTableWidgetItem("-" if np.isnan(record['auc']) else f"{record['auc']:.2f}%")
+            item_f1.setToolTip(f"{record.get('n_folds', '?')} folds, {record.get('seconds', float('nan')):.1f} s")
             item_path = QTableWidgetItem(record['file_path'])
 
             item_file.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
@@ -841,6 +1104,14 @@ class DecoderTrainingTab(QWidget):
             self.table_results.setItem(idx, 2, item_f1)
             self.table_results.setItem(idx, 3, item_auc)
             self.table_results.setItem(idx, 4, item_path)
+        self.table_results.blockSignals(False)
+
+        if not final:
+            if selected_key is not None:  # keep the user's row selected while results stream in
+                for idx, record in enumerate(self.evaluation_results):
+                    if (record['file_path'], record['decoder']) == selected_key:
+                        self.table_results.selectRow(idx)
+            return
 
         if self.evaluation_results:
             best_record = self.evaluation_results[0]
@@ -867,9 +1138,13 @@ class DecoderTrainingTab(QWidget):
                 'file_name': 'Target File Name',
                 'decoder': 'Decoder Architecture',
                 'f1': 'F1-Score (Macro, %)',
+                'f1_std': 'F1 Std Across Folds (%)',
                 'auc': 'ROC AUC (%)',
+                'n_folds': 'Folds',
+                'seconds': 'Evaluation Time (s)',
                 'file_path': 'Full Absolute Path',
-            })[['Target File Name', 'Decoder Architecture', 'F1-Score (Macro, %)', 'ROC AUC (%)', 'Full Absolute Path']]
+            })[['Target File Name', 'Decoder Architecture', 'F1-Score (Macro, %)', 'F1 Std Across Folds (%)',
+                'ROC AUC (%)', 'Folds', 'Evaluation Time (s)', 'Full Absolute Path']]
             write_csv(export_df, file_path)
             self.append_status_log("SUCCESS", f"Evaluation table exported to: {file_path}")
             QMessageBox.information(self, "Export Complete", f"Evaluation results saved to:\n{file_path}")
@@ -949,7 +1224,16 @@ class DecoderTrainingTab(QWidget):
 
             production_pipeline = decoder_selection(preprocessing=True, selected_method=decoder,
                                                     feature_columns=feature_columns)
+            # Fit forest decoders on every core, then reset n_jobs so live single-trial
+            # predictions in the neurofeedback loop do not start a thread pool each time.
+            multi_core = set_fit_n_jobs(production_pipeline, -1)
+            t0 = time.perf_counter()
             production_pipeline.fit(data, labels)
+            if multi_core:
+                set_fit_n_jobs(production_pipeline, None)
+            self.append_status_log("INFO", f"Fitted {decoder.upper()} on {len(data)} samples × {data.shape[1]} features "
+                                           f"in {time.perf_counter() - t0:.1f} s"
+                                           + (f" using all {os.cpu_count()} cores." if multi_core else "."))
             if feature_columns is not None:
                 self.append_status_log("INFO", f"Trained on {len(self.selection)} selected "
                                                f"{self.importance.level}(s) ({len(feature_columns)} features).")
