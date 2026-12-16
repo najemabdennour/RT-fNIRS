@@ -65,7 +65,6 @@ session's run.
 | `filter_low_band` | `0.05` | Butterworth low cutoff (Hz) |
 | `filter_high_band` | `0.5` | Butterworth high cutoff (Hz) |
 | `butterworth_order` | `5` | Filter order |
-| `detrend_batches` | `10` | Linear detrend batch count (clamped to buffer length at run time) |
 | `scaling` | `True` | Offline pipeline's default "run" state for the `scaling` step |
 | `scaler_type` | `"standard"` | `"standard"` or `"minmax"` |
 | `peak_onset_time_buffer` | `4` | Seconds after `trial_onset` where the epoch window starts |

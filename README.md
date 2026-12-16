@@ -18,7 +18,7 @@ and in real time.
 
 - Python 3.9–3.14 with pip, or Python 3.14 with [uv](https://docs.astral.sh/uv/) (`pyproject.toml` requires `>=3.14`)
 - [liblsl](https://github.com/sccn/liblsl) installed system-wide (`pylsl` is only a wrapper around it — neither pip nor uv installs it)
-- Python packages: PyQt5, pandas, numpy, scipy, scikit-learn, joblib, matplotlib, pylsl, pygame (listed in both `requirements.txt` and `pyproject.toml`); `nilearn` is optional, used only by the detrend step
+- Python packages: PyQt5, pandas, numpy, scipy, scikit-learn, joblib, matplotlib, pylsl, pygame (listed in both `requirements.txt` and `pyproject.toml`)
 
 ## Installation
 
@@ -33,20 +33,13 @@ uv sync            # creates .venv with Python 3.14 and the locked package versi
 
 uv downloads Python 3.14 itself if it isn't installed. Run `uv sync` again after pulling changes to `pyproject.toml` or `uv.lock`. Prefix commands with `uv run` (no need to activate the environment), or activate it with `source .venv/bin/activate` (Linux/macOS) or `.venv\Scripts\activate` (Windows).
 
-Optional `nilearn`, for the detrend step:
-
-```bash
-uv add nilearn     # adds it to pyproject.toml and uv.lock, so uv sync keeps it
-```
-
-To add or upgrade any other package, use `uv add <package>` / `uv lock --upgrade-package <package>` rather than `uv pip install`, which `uv sync` would undo.
+To add or upgrade a package, use `uv add <package>` / `uv lock --upgrade-package <package>` rather than `uv pip install`, which `uv sync` would undo.
 
 ### Option B: pip
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # optional, recommended
 pip install -r requirements.txt
-pip install nilearn                                  # optional, for the detrend step
 ```
 
 ## Quick start
