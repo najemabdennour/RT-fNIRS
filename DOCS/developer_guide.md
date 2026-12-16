@@ -11,11 +11,25 @@ Read [`architecture.md`](architecture.md) first for the big picture.
 
 ## 1. Setup
 
+With uv (recommended; uses `pyproject.toml`, `uv.lock` and `.python-version`):
+
+```bash
+uv sync                           # .venv with Python 3.14 + locked packages (plus liblsl, see README)
+uv run main.py                    # launch the app
+uv run test_neurofeedback.py      # fake NIRS hardware + dummy decoder (separate terminal)
+```
+
+With pip:
+
 ```bash
 pip install -r requirements.txt   # plus liblsl on Linux, see README
-python main.py                    # launch the app
-python test_neurofeedback.py      # fake NIRS hardware + dummy decoder (separate terminal)
+python main.py
+python test_neurofeedback.py
 ```
+
+**Adding a dependency:** `uv add <package>` (updates `pyproject.toml` and
+`uv.lock`; commit both), and add the same line to `requirements.txt` so pip
+users get it too.
 
 Without hardware, either tick **Enable LSL Simulators (Dev Mode)** in the
 Online Streaming Monitor tab, or run `test_neurofeedback.py`

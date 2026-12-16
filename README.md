@@ -16,28 +16,54 @@ and in real time.
 
 ## Requirements
 
-- Python 3.9–3.14
-- [liblsl](https://github.com/sccn/liblsl) installed system-wide (`pylsl` is only a wrapper around it — it is **not** installed by `pip`)
-- See `requirements.txt` for Python packages (PyQt5, pandas, numpy, scipy, scikit-learn, joblib, matplotlib, pylsl, pygame; `nilearn` is optional, used only by the detrend step)
+- Python 3.9–3.14 with pip, or Python 3.14 with [uv](https://docs.astral.sh/uv/) (`pyproject.toml` requires `>=3.14`)
+- [liblsl](https://github.com/sccn/liblsl) installed system-wide (`pylsl` is only a wrapper around it — neither pip nor uv installs it)
+- Python packages: PyQt5, pandas, numpy, scipy, scikit-learn, joblib, matplotlib, pylsl, pygame (listed in both `requirements.txt` and `pyproject.toml`); `nilearn` is optional, used only by the detrend step
+
+## Installation
+
+### Option A: uv (recommended)
+
+The project ships a `pyproject.toml`, a `uv.lock` (the exact, tested package versions) and a `.python-version` (3.14). From the project folder:
 
 ```bash
+# Install uv once, if needed: https://docs.astral.sh/uv/getting-started/installation/
+uv sync            # creates .venv with Python 3.14 and the locked package versions
+```
+
+uv downloads Python 3.14 itself if it isn't installed. Run `uv sync` again after pulling changes to `pyproject.toml` or `uv.lock`. Prefix commands with `uv run` (no need to activate the environment), or activate it with `source .venv/bin/activate` (Linux/macOS) or `.venv\Scripts\activate` (Windows).
+
+Optional `nilearn`, for the detrend step:
+
+```bash
+uv add nilearn     # adds it to pyproject.toml and uv.lock, so uv sync keeps it
+```
+
+To add or upgrade any other package, use `uv add <package>` / `uv lock --upgrade-package <package>` rather than `uv pip install`, which `uv sync` would undo.
+
+### Option B: pip
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # optional, recommended
 pip install -r requirements.txt
+pip install nilearn                                  # optional, for the detrend step
 ```
 
 ## Quick start
 
 ```bash
-python main.py
+uv run main.py          # with uv (or: uv run rt-fnris, which works from any folder)
+python main.py          # with pip (environment activated)
 ```
 
 This opens the main window with five tabs (see [`DOCS/ui_reference.md`](DOCS/ui_reference.md) for full detail on each). If you don't have real hardware or a running experiment handy, you can exercise the whole pipeline with synthetic data:
 
 ```bash
 # Terminal 1: fake NIRS hardware + a dummy decoder to predict against
-python test_neurofeedback.py
+uv run test_neurofeedback.py      # or: python test_neurofeedback.py
 
 # Terminal 2: the app itself
-python main.py
+uv run main.py                    # or: python main.py
 ```
 
 Then, in the app: **Online Streaming Monitor** to watch the fake signal arrive, **Neurofeedback Engine** to load the dummy model and start decoding, **Experiment Design** to launch a generated paradigm that requests feedback and displays it live.
@@ -47,7 +73,9 @@ Then, in the app: **Online Streaming Monitor** to watch the fake signal arrive, 
 ```
 main.py                    Entry point - installs the exception handler, launches the PyQt5 app
 config.py                  Preprocessing defaults, paths, non-signal columns, experiment profiles
-requirements.txt
+pyproject.toml             Project metadata and dependencies (uv); uv.lock pins exact versions, .python-version picks 3.14
+src/rt_fnris/              uv package stub: the `rt-fnris` command, which starts main.py from the project root
+requirements.txt           The same dependencies, for pip
 experiment_skeleton.py     Hand-editable Pygame+LSL paradigm template
 test_neurofeedback.py      Synthetic/real-data LSL harness for testing the neurofeedback pipeline
 
