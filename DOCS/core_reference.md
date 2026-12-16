@@ -146,6 +146,20 @@ attribute (`extratrees`, `randomforest`, `gradientboosting`,
 `decisiontree`, `extratree`, `adaboost`), the models offered for tree
 importance.
 
+`svmlinear` keeps `max_iter=1000`, chosen for sample-level files (the
+most common evaluation input). Measured on real 3,096-feature sets: on
+sample-level files liblinear does not converge even at 10,000 iterations,
+while fit time grows about linearly with the cap and F1 dropped (62.8 % at
+1,000, 53.8 % at 3,000 on one fold); trial-averaged files need about 5,000
+to converge, for under 1 F1 point. The Decoder tab reports
+`ConvergenceWarning`s in its console.
+
+`PARALLEL_FIT_DECODERS` (`randomforest`, `extratrees`) and
+`set_fit_n_jobs(model, n_jobs)`: sets `n_jobs` on such a classifier (bare or
+last Pipeline step), returning whether it did. The Decoder tab fits the
+final model with `-1` (every core) and resets it to `None` before saving,
+so live single-trial predictions don't start a thread pool each time.
+
 `decoder_selection(preprocessing=False, selected_method="extratrees", feature_columns=None)`
 builds the pipeline for a given key. If `preprocessing=True`, wraps the
 classifier in `make_pipeline(VarianceThreshold(), classifier)`. With
@@ -164,7 +178,32 @@ run); anything else → `StratifiedShuffleSplit(n_splits=10,
 random_state=RANDOM_STATE)`, so results are reproducible.
 
 `score_fold(model, X_test, y_test)` → `(macro F1, ROC AUC)` for one fold.
-AUC uses `predict_proba[:, 1]` when available, else the hard predictions.
+AUC uses `predict_proba[:, 1]` when available, else the hard predictions;
+it is NaN when undefined (a test fold with a single class).
+
+`cross_validate_decoder(decoder_key, X, y, groups, cv_method, callback=None, n_jobs=1)`
+→ one record per fold, sorted by fold (fold, n_train, n_test, test_groups,
+f1, auc, fit_s, score_s, warnings). Each fold fits a fresh
+`decoder_selection(preprocessing=True)` pipeline.
+- `n_jobs=1` runs folds one after another; `n_jobs>1` runs up to that many
+  folds at once in separate processes (joblib's loky backend; the feature
+  matrix is passed as a numpy array, which joblib memory-maps instead of
+  copying to each process). `parallel_fold_jobs(n_folds)` gives the
+  Decoder tab's value: one process per fold, at most the CPU count.
+  Results match the sequential run up to floating-point differences (the
+  worker processes use fewer BLAS threads; on a very flat optimum, such as
+  logistic regression on a sample-level file, per-fold F1 moved by up to
+  1 point).
+- `callback(phase, fold, n_folds, info)`: sequential runs call `'fit'`
+  before and `'done'` after each fold; parallel runs call `'start'` once
+  (info has `n_jobs`) and `'done'` as each fold finishes, in completion
+  order. `info['n_done']` counts finished folds. Returning `False` raises
+  `EvaluationCancelled` (in parallel, folds not yet started are dropped).
+- `warnings`: `{'Category: message': count}` of the warnings raised while
+  fitting/scoring the fold (e.g. `ConvergenceWarning`), caught in each
+  process. Warning filters are process-wide in this Python build, so
+  warnings from other threads caught during a sequential fold are shown
+  again as usual (once per source location).
 
 ---
 

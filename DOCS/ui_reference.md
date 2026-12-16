@@ -241,11 +241,27 @@ index columns are stripped on load.
 
 1. **Dataset pool and CV** — the preprocessed CSVs, the CV strategy
    (`core.decoders.build_cv`: leave-one-run-out, or 10 seeded stratified
-   shuffle splits) and the decoders to benchmark.
+   shuffle splits), the decoders to benchmark, and *Fold Execution*:
+   *Ask before each evaluation* (default), *Parallel* (one fold per CPU
+   core, in separate processes) or *Sequential*. "Ask" shows a dialog at
+   each step-2 run (Parallel / Sequential / Cancel) with a *Remember my
+   choice* box that sets this option.
 2. **Evaluation rankings** — cross-validates every checked decoder on every
-   file (`score_fold`: macro F1 and ROC AUC), sorted by F1. A decoder that
-   fails on a file is logged as a warning and skipped. Selecting a row
-   pre-fills step 4 (and step 3's dataset, before the first ranking).
+   file (`core.decoders.cross_validate_decoder`: macro F1 ± std across
+   folds, and ROC AUC), sorted by F1. It runs on a background thread
+   (`_EvaluationWorker`), so the whole app stays usable. An inline panel
+   shows the file, decoder, fold and phase (loading / fitting / scoring),
+   overall progress, elapsed and estimated remaining time, and an *Abort*
+   button that stops after the current fold and keeps the finished results.
+   In parallel mode the panel shows how many folds are done and running.
+   The console logs each file's shape, runs, classes, fold count and
+   execution mode, every fold's F1 / AUC / fit time and warning count
+   (optional checkbox), each decoder's summary, and one line per distinct
+   warning the decoder raised (e.g. a `ConvergenceWarning`, with the number
+   of folds that raised it) instead of the raw terminal output. Results fill the table as each decoder finishes. A decoder that
+   fails on a file is logged as a warning and skipped. The CSV export adds
+   the F1 std, fold count and evaluation time. Selecting a row pre-fills
+   step 4 (and step 3's dataset, before the first ranking).
 3. **Feature / channel importance and selection** —
    `core.feature_importance` on one pool file, with the step-1 CV:
    - *Method*: tree importance (tree decoders only, fast) or permutation
@@ -267,7 +283,9 @@ index columns are stripped on load.
      to drop those channels from the pipeline).
 4. **Fit and train** — fits the decoder from the selected step-2 row on
    that file's full data and saves `decoders/<name>.pkl` via
-   `decoder_selection(preprocessing=True, ...)`. *Train on the channels
+   `decoder_selection(preprocessing=True, ...)`. Random forest and
+   ExtraTrees fit on every CPU core; `n_jobs` is reset before saving so
+   live predictions stay single-threaded. *Train on the channels
    selected in step 3 only* adds a `ColumnSelector` of the selected
    features (and a `_sel<N>` suffix to the name); the saved model then
    picks its own channels from the full live feature set. Training on a
