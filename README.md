@@ -103,7 +103,7 @@ ui/                         PyQt5 tabs and shared widgets
   docs_tab.py                        User Guide: reads the DOCS/ documentation inside the app
   components.py                       Shared widgets (PipelineStepTable, CollapsibleSection)
   exception_handler.py                 Reports uncaught exceptions (terminal + dialog) without exiting
-  themes.py                            QSS/matplotlib theme presets
+  themes.py                            Color themes (14, incl. Catppuccin, Dracula, Gruvbox, Nord, Tokyo Night...)
 
 decoders/                  Trained model .pkl files land here
 data/                       Default recordings/behavioral/preprocessed output tree

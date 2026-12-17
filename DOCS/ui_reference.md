@@ -45,8 +45,20 @@ with a specific message, as the tabs already do.
 
 ## `themes.py`
 
-Four themes in `THEMES`: **Dark Studio** (default), **Classic Light**,
-**Cyberpunk Neon**, **Matrix Hacker**. Each is a set of color tokens
+Fourteen themes in `THEMES`: **Dark Studio**, **Classic Light**,
+**Cyberpunk Neon**, **Matrix Hacker**, and the dark variants of ten
+community color schemes — **Ayu Dark**, **Catppuccin Mocha**, **Dracula**,
+**Eldritch**, **Gruvbox Dark**, **Kanagawa**, **Noctalia**, **Nord**,
+**Rosé Pine**, **Tokyo Night**. `DEFAULT_THEME` (**Gruvbox Dark**) is
+applied at start-up. Combo boxes use a plain drop-down list
+(`combobox-popup: 0`) so the item under the mouse never changes when the
+list opens. The community themes are short palette
+specs (`_PALETTE_THEMES`: surface, panel, outline, text, muted, accent and
+its text, ok / warn / error) expanded to the full token set by
+`palette_theme()`; success / danger buttons get dark or light text,
+whichever contrasts better (optional `success_text` / `danger_text`
+tokens, white by default). To add a scheme, add one entry to
+`_PALETTE_THEMES`. Each is a set of color tokens
 (`colors`: window, panel, input, text, muted, border, accent, success,
 danger, console, …) plus `bg`/`fg` for the matplotlib views.
 `apply_theme(name)` (called by `main_window.apply_theme_config`) installs,
