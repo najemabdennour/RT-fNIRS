@@ -20,6 +20,11 @@ set_role(widget, role) and the theme colors it. Roles:
 
 Each THEMES entry also keeps "bg"/"fg" (plot background/foreground, read by
 the matplotlib views) and "mpl" (a matplotlib style name).
+
+Besides the four original themes, THEMES holds ten community color schemes
+(Ayu, Catppuccin, Dracula, Eldritch, Gruvbox, Kanagawa, Noctalia, Nord,
+Rosé Pine, Tokyo Night), each written as a short palette spec in
+_PALETTE_THEMES and expanded to the full token set by palette_theme().
 """
 from PyQt5.QtGui import QColor, QPalette
 from PyQt5.QtWidgets import QApplication
@@ -79,6 +84,111 @@ THEMES = {
     },
 }
 
+
+
+# --- Palette themes -------------------------------------------------------
+# Dark variants of popular editor/desktop color schemes, from each scheme's
+# own palette (as distributed in the Noctalia shell's palettes). Per theme:
+#   surface / surface_variant: window and panel backgrounds
+#   outline: borders;  text / muted: main and secondary text
+#   accent / on_accent: primary buttons, selection, tab marker, and their text
+#   ok / warn / error: status colors (also success / danger buttons and the
+#   console text unless 'success' / 'danger' / 'console' are given)
+_PALETTE_THEMES = {
+    "Ayu Dark": dict(surface="#0B0E14", surface_variant="#1e222a", outline="#565B66", text="#D1D1C7",
+                     muted="#8E959E", accent="#E6B450", on_accent="#0B0E14",
+                     ok="#AAD94C", warn="#FFB454", error="#D95757"),
+    "Catppuccin Mocha": dict(surface="#1e1e2e", surface_variant="#313244", outline="#4c4f69", text="#cdd6f4",
+                             muted="#a6adc8", accent="#cba6f7", on_accent="#11111b",
+                             ok="#a6e3a1", warn="#f9e2af", error="#f38ba8"),
+    "Dracula": dict(surface="#282A36", surface_variant="#44475A", outline="#5a5e77", text="#F8F8F2",
+                    muted="#c0c3d3", accent="#bd93f9", on_accent="#282A36",
+                    ok="#50fa7b", warn="#f1fa8c", error="#FF5555"),
+    "Eldritch": dict(surface="#212337", surface_variant="#292e42", outline="#3b4261", text="#ebfafa",
+                     muted="#ABB4DA", accent="#37f499", on_accent="#171928",
+                     ok="#37f499", warn="#f1fc79", error="#f16c75"),
+    "Gruvbox Dark": dict(surface="#282828", surface_variant="#3c3836", outline="#57514e", text="#fbf1c7",
+                         muted="#bdae93", accent="#b8bb26", on_accent="#282828",
+                         ok="#b8bb26", warn="#fabd2f", error="#fb4934"),
+    "Kanagawa": dict(surface="#1f1f28", surface_variant="#2a2a37", outline="#54546d", text="#dcd7ba",
+                     muted="#a6a69c", accent="#7e9cd8", on_accent="#1f1f28",
+                     ok="#98bb6c", warn="#e6c384", error="#e46876"),
+    "Noctalia": dict(surface="#070722", surface_variant="#11112d", outline="#21215F", text="#f3edf7",
+                     muted="#7c80b4", accent="#fff59b", on_accent="#0e0e43",
+                     ok="#9BFECE", warn="#fff59b", error="#FD4663"),
+    "Nord": dict(surface="#2e3440", surface_variant="#3b4252", outline="#505a70", text="#eceff4",
+                 muted="#d8dee9", accent="#88c0d0", on_accent="#2e3440",
+                 ok="#a3be8c", warn="#ebcb8b", error="#bf616a"),
+    "Rosé Pine": dict(surface="#191724", surface_variant="#26233a", outline="#403d52", text="#e0def4",
+                      muted="#908caa", accent="#ebbcba", on_accent="#191724",
+                      ok="#9ccfd8", warn="#f6c177", error="#eb6f92", success="#31748f", console="#9ccfd8"),
+    "Tokyo Night": dict(surface="#1a1b26", surface_variant="#24283b", outline="#353D57", text="#c0caf5",
+                        muted="#9aa5ce", accent="#7aa2f7", on_accent="#16161e",
+                        ok="#9ece6a", warn="#e0af68", error="#f7768e"),
+}
+
+
+def _rgb(hex_color):
+    """'#rrggbb' -> (r, g, b) floats in 0-1."""
+    h = hex_color.lstrip('#')
+    return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def _hex(rgb):
+    """(r, g, b) floats in 0-1 -> '#rrggbb'."""
+    return '#' + ''.join(f"{round(min(max(v, 0), 1) * 255):02x}" for v in rgb)
+
+
+def _mix(a, b, t):
+    """Color between a (t=0) and b (t=1)."""
+    return _hex(tuple(x + (y - x) * t for x, y in zip(_rgb(a), _rgb(b))))
+
+
+def _luminance(color):
+    """WCAG relative luminance of a '#rrggbb' color."""
+    lin = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in _rgb(color)]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def _contrast(a, b):
+    """WCAG contrast ratio between two colors (1-21)."""
+    la, lb = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def _readable_on(background, dark, light):
+    """Whichever of a dark and a light text color reads better on background."""
+    return dark if _contrast(background, dark) >= _contrast(background, light) else light
+
+
+def palette_theme(surface, surface_variant, outline, text, muted, accent, on_accent,
+                  ok, warn, error, success=None, danger=None, console=None):
+    """
+    Full THEMES entry for a dark palette spec (see _PALETTE_THEMES): window =
+    surface, panels = surface_variant, inputs and headers slightly lighter,
+    accent for primary actions; success / danger buttons use the ok / error
+    colors with whichever text (dark surface or light text) reads better.
+    """
+    success, danger, console = success or ok, danger or error, console or ok
+    hover = lambda col: _mix(col, "#ffffff", 0.15)
+    colors = {
+        "window": surface, "panel": surface_variant,
+        "input": _mix(surface_variant, text, 0.06), "alt_row": _mix(surface_variant, text, 0.03),
+        "text": text, "muted": muted, "border": outline, "header": _mix(surface_variant, text, 0.08),
+        "accent": accent, "accent_hover": hover(accent), "accent_text": on_accent,
+        "secondary": _mix(surface_variant, text, 0.12), "secondary_hover": _mix(surface_variant, text, 0.20),
+        "secondary_text": text,
+        "success": success, "success_hover": hover(success), "success_text": _readable_on(success, surface, text),
+        "danger": danger, "danger_hover": hover(danger), "danger_text": _readable_on(danger, surface, text),
+        "disabled": _mix(surface, surface_variant, 0.5), "disabled_text": _mix(muted, surface, 0.45),
+        "ok": ok, "warn": warn, "error": error,
+        "console_bg": _mix(surface, "#000000", 0.35), "console_text": console, "console_border": outline,
+    }
+    return {"colors": colors, "mpl": "dark_background", "bg": surface_variant, "fg": text}
+
+
+THEMES.update({name: palette_theme(**spec) for name, spec in _PALETTE_THEMES.items()})
+
 # Accent-colored buttons keep the accent text color on hover only for themes whose hover is light.
 _INVERT_ON_HOVER = {"Cyberpunk Neon", "Matrix Hacker"}
 
@@ -95,6 +205,7 @@ def build_qss(c, invert_hover=False, font_pt=DEFAULT_FONT_PT):
     the whole interface.
     """
     hover_text = c['window'] if invert_hover else c['accent_text']
+    success_text, danger_text = c.get('success_text', '#ffffff'), c.get('danger_text', '#ffffff')
     f = font_pt
     small, large, display = max(6, f - 2), f + 1, round(f * 2.6)
     return f"""
@@ -118,10 +229,10 @@ def build_qss(c, invert_hover=False, font_pt=DEFAULT_FONT_PT):
         QPushButton:hover {{ background-color: {c['accent_hover']}; border-color: {c['accent_hover']}; color: {hover_text}; }}
         QPushButton[role="secondary"] {{ background-color: {c['secondary']}; color: {c['secondary_text']}; border: 1px solid {c['border']}; }}
         QPushButton[role="secondary"]:hover {{ background-color: {c['secondary_hover']}; color: {c['secondary_text']}; }}
-        QPushButton[role="success"] {{ background-color: {c['success']}; color: #ffffff; border-color: {c['success']}; padding: 8px 12px; }}
-        QPushButton[role="success"]:hover {{ background-color: {c['success_hover']}; border-color: {c['success_hover']}; color: #ffffff; }}
-        QPushButton[role="danger"] {{ background-color: {c['danger']}; color: #ffffff; border-color: {c['danger']}; }}
-        QPushButton[role="danger"]:hover {{ background-color: {c['danger_hover']}; border-color: {c['danger_hover']}; color: #ffffff; }}
+        QPushButton[role="success"] {{ background-color: {c['success']}; color: {success_text}; border-color: {c['success']}; padding: 8px 12px; }}
+        QPushButton[role="success"]:hover {{ background-color: {c['success_hover']}; border-color: {c['success_hover']}; color: {success_text}; }}
+        QPushButton[role="danger"] {{ background-color: {c['danger']}; color: {danger_text}; border-color: {c['danger']}; }}
+        QPushButton[role="danger"]:hover {{ background-color: {c['danger_hover']}; border-color: {c['danger_hover']}; color: {danger_text}; }}
         QPushButton:disabled, QPushButton[role]:disabled {{
             background-color: {c['disabled']}; color: {c['disabled_text']}; border-color: {c['disabled']};
         }}
@@ -146,6 +257,10 @@ def build_qss(c, invert_hover=False, font_pt=DEFAULT_FONT_PT):
         QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
             background-color: {c['disabled']}; color: {c['disabled_text']};
         }}
+        /* combobox-popup: 0 = plain drop-down list below the box. The default menu-style popup is
+           shifted when it would leave the screen, putting another item under the mouse, so the
+           release of the opening click picked the wrong entry (e.g. a different theme). */
+        QComboBox {{ combobox-popup: 0; }}
         QComboBox QAbstractItemView {{ background-color: {c['input']}; color: {c['text']}; border: 1px solid {c['border']}; }}
         QTableWidget, QTableView {{ gridline-color: {c['border']}; alternate-background-color: {c['alt_row']}; }}
         QListWidget::item {{ padding: 3px; }}
@@ -201,6 +316,10 @@ def build_palette(c):
     for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
         pal.setColor(QPalette.Disabled, role, QColor(c['disabled_text']))
     return pal
+
+
+# Theme applied at start-up (and pre-selected in the header theme selector).
+DEFAULT_THEME = "Gruvbox Dark"
 
 
 def apply_theme(name, font_pt=None):

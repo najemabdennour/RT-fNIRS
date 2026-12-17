@@ -9,7 +9,7 @@ from core.data_manager import DataSession
 from ui.online_tab import OnlineStreamingTab
 from ui.offline_tab import OfflineAnalysisTab
 from ui.decoders_tab import DecoderTrainingTab
-from ui.themes import THEMES, apply_theme, DEFAULT_FONT_PT, FONT_RANGE_PT
+from ui.themes import THEMES, DEFAULT_THEME, apply_theme, DEFAULT_FONT_PT, FONT_RANGE_PT
 from ui.neurofeedback_tab import NeurofeedbackTab
 from ui.experiment_tab import ExperimentDesignTab
 from ui.settings_tab import SettingsTab
@@ -28,7 +28,7 @@ class LSLVisualizerApp(QMainWindow):
         self.global_session_cache = DataSession()
         
         self.init_global_ui()
-        self.apply_theme_config("Dark Studio")
+        self.apply_theme_config(DEFAULT_THEME)
 
     def init_global_ui(self):
         """Builds the header ribbon (theme selector, font size, fullscreen toggle) and instantiates all tabs."""
@@ -41,6 +41,8 @@ class LSLVisualizerApp(QMainWindow):
         header_ribbon.addWidget(QLabel("<b>Workspace Environment Styling:</b>"))
         self.combo_theme = QComboBox()
         self.combo_theme.addItems(list(THEMES.keys()))
+        self.combo_theme.setMaxVisibleItems(len(THEMES))  # whole list visible, no scrolling
+        self.combo_theme.setCurrentText(DEFAULT_THEME)  # before connecting: __init__ applies it once the tabs exist
         self.combo_theme.currentTextChanged.connect(self.apply_theme_config)
         header_ribbon.addWidget(self.combo_theme)
 
@@ -82,7 +84,7 @@ class LSLVisualizerApp(QMainWindow):
         # -> present stimuli -> run neurofeedback (see DOCS/user_guide.md).
         self.tabs_container.addTab(self.tab_online, "Online Stream Recording")
         self.tabs_container.addTab(self.tab_offline, "Offline Preprocessing")
-        self.tabs_container.addTab(self.tab_decoder, "Decoder Evaluation & Training")
+        self.tabs_container.addTab(self.tab_decoder, "Decoder Evaluation && Training")  # "&&": a single "&" would mark a shortcut key
         self.tabs_container.addTab(self.tab_experiment, "Participant Stimulus Presentation")
         self.tabs_container.addTab(self.tab_neurofeedback, "Real-Time Neurofeedback")
         self.tabs_container.addTab(self.tab_settings, "Settings")
