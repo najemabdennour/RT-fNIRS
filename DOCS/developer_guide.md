@@ -32,7 +32,7 @@ python test_neurofeedback.py
 users get it too.
 
 Without hardware, either tick **Enable LSL Simulators (Dev Mode)** in the
-Online Streaming Monitor tab, or run `test_neurofeedback.py`
+Online Stream Recording tab, or run `test_neurofeedback.py`
 (see [`dev_tools.md`](dev_tools.md)).
 
 There is no automated test suite yet. Verify changes with a small script

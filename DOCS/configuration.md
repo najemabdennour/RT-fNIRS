@@ -118,7 +118,7 @@ the session and they must never be filtered, scaled, or averaged as channels.
 
 ## Experiment profiles
 
-`EXPERIMENT_PROFILES` describes, per paradigm, how the offline `epoch_prep`
+`EXPERIMENT_PROFILES` describes, per experiment, how the offline `epoch_prep`
 step aligns a behavioral log (one row per trial, in order) onto the
 session's `trial_onset` rows:
 

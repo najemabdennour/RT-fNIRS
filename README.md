@@ -9,7 +9,7 @@ and in real time.
 ## What it does
 
 - **Acquire** live NIRS/EEG/MEG streams over [Lab Streaming Layer](https://labstreaminglayer.org/) (LSL), synced to experiment event markers.
-- **Design** visual stimulus/neurofeedback paradigms without writing Pygame code, and run them as a generated, self-contained script.
+- **Present** visual stimuli and neurofeedback to the participant: design the trial sequence without writing Pygame code, and run it as a generated, self-contained script.
 - **Preprocess** recordings — optical density, SCI/SQA quality control, TDDR motion correction, short-separation channel regression and rejection, MBLL concentration conversion, filtering, detrending, scaling, epoching — through one engine shared by the offline and real-time paths.
 - **Train** and benchmark decoders across a dozen scikit-learn classifiers, rank channel importance and select channels, then deploy the winner.
 - **Run real-time neurofeedback**: live prediction, probability feedback pushed back over LSL to the experiment display, and optional co-adaptive retraining during the session.
@@ -49,7 +49,7 @@ uv run main.py          # with uv (or: uv run rt-fnris, which works from any fol
 python main.py          # with pip (environment activated)
 ```
 
-This opens the main window with five tabs (see [`DOCS/ui_reference.md`](DOCS/ui_reference.md) for full detail on each). If you don't have real hardware or a running experiment handy, you can exercise the whole pipeline with synthetic data:
+This opens the main window with six tabs in workflow order — Online Stream Recording, Offline Preprocessing, Decoder Evaluation & Training, Participant Stimulus Presentation, Real-Time Neurofeedback, Settings (see [`DOCS/user_guide.md`](DOCS/user_guide.md) for how to use them and [`DOCS/ui_reference.md`](DOCS/ui_reference.md) for full detail on each). If you don't have real hardware or a running experiment handy, you can exercise the whole pipeline with synthetic data:
 
 ```bash
 # Terminal 1: fake NIRS hardware + a dummy decoder to predict against
@@ -59,7 +59,9 @@ uv run test_neurofeedback.py      # or: python test_neurofeedback.py
 uv run main.py                    # or: python main.py
 ```
 
-Then, in the app: **Online Streaming Monitor** to watch the fake signal arrive, **Neurofeedback Engine** to load the dummy model and start decoding, **Experiment Design** to launch a generated paradigm that requests feedback and displays it live.
+Then, in the app: **Online Stream Recording** to watch the fake signal arrive, **Real-Time Neurofeedback** to load the dummy model and start decoding, **Participant Stimulus Presentation** to launch a generated experiment that requests feedback and displays it live.
+
+New to the toolbox? The [user guide](DOCS/user_guide.md) walks through the whole workflow, tab by tab.
 
 ## Project structure
 
@@ -69,7 +71,7 @@ config.py                  Preprocessing defaults, paths, non-signal columns, ex
 pyproject.toml             Project metadata and dependencies (uv); uv.lock pins exact versions, .python-version picks 3.14
 src/rt_fnris/              uv package stub: the `rt-fnris` command, which starts main.py from the project root
 requirements.txt           The same dependencies, for pip
-experiment_skeleton.py     Hand-editable Pygame+LSL paradigm template
+experiment_skeleton.py     Hand-editable Pygame+LSL experiment template
 test_neurofeedback.py      Synthetic/real-data LSL harness for testing the neurofeedback pipeline
 
 core/                      Backend logic - no PyQt imports except QThread workers
@@ -90,14 +92,14 @@ core/                      Backend logic - no PyQt imports except QThread worker
 
 ui/                         PyQt5 tabs and shared widgets
   main_window.py              Top-level window, tab registry, theming
-  online_tab.py                 Live acquisition + plotting, with a 2D layout sub-tab
+  online_tab.py                 Online Stream Recording: live acquisition, plotting, 2D/3D layout
   montage_view.py                2D channel/tile layout view + layout table export
   montage_view_3d.py             3D channel/tile layout view (rotatable)
   settings_tab.py                Settings tab: edits config.py (comments kept)
-  offline_tab.py                 Session merge + offline pipeline UI
-  decoders_tab.py                 Decoder benchmarking, channel importance/selection + training UI
-  neurofeedback_tab.py             Real-time decoding + co-adaptation engine
-  experiment_tab.py                 Visual paradigm designer + runner
+  offline_tab.py                 Offline Preprocessing: session merge + offline pipeline UI
+  decoders_tab.py                 Decoder Evaluation & Training: benchmarking, channel importance/selection, training
+  neurofeedback_tab.py             Real-Time Neurofeedback: live decoding + co-adaptation
+  experiment_tab.py                 Participant Stimulus Presentation: visual stimulus designer + runner
   components.py                       Shared widgets (PipelineStepTable, CollapsibleSection)
   exception_handler.py                 Reports uncaught exceptions (terminal + dialog) without exiting
   themes.py                            QSS/matplotlib theme presets
@@ -109,6 +111,7 @@ DOCS/                       Detailed documentation (see below)
 
 ## Documentation
 
+- [`DOCS/user_guide.md`](DOCS/user_guide.md) — **start here as a user**: the workflow from recording to real-time neurofeedback, tab by tab
 - [`DOCS/architecture.md`](DOCS/architecture.md) — data flow, the shared pipeline engine, shared conventions, LSL stream/marker conventions, channel naming
 - [`DOCS/core_reference.md`](DOCS/core_reference.md) — every module under `core/`
 - [`DOCS/ui_reference.md`](DOCS/ui_reference.md) — every tab under `ui/`

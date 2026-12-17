@@ -50,9 +50,9 @@ dropped. The training set is saved to `data/synthetic_training_data.csv`.
 
 ## `experiment_skeleton.py`
 
-A hand-editable template for writing a custom Pygame + LSL paradigm from
-scratch, predating (and structurally mirroring) the Experiment Design
-tab's generated runner. Useful if you want full manual control over the
+A hand-editable template for writing a custom Pygame + LSL experiment from
+scratch, predating (and structurally mirroring) the Participant Stimulus
+Presentation tab's generated runner. Useful if you want full manual control over the
 stimulus code rather than working through the step-table UI — copy this
 file and edit the constants/render logic directly.
 

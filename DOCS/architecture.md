@@ -30,7 +30,7 @@ feature row a decoder expects.
 
 ```
                     ┌─────────────────────────────────────────────┐
-                    │              Experiment Design tab            │
+                    │     Participant Stimulus Presentation tab     │
                     │  (generates a Pygame script, launches it as    │
                     │   a subprocess, pushes lifecycle + target-class │
                     │   markers over LSL)                              │
@@ -43,7 +43,7 @@ feature row a decoder expects.
                                              │
                   ┌──────────────────────────┼──────────────────────────┐
                   ▼                          ▼                          ▼
-          Online Streaming tab      Neurofeedback tab            (any LSL client)
+          Online Stream Recording   Real-Time Neurofeedback      (any LSL client)
           (core.data_manager.        (NeurofeedbackWorker:
            DataSession buffers        SignalPreprocessor on a
            samples+markers,           live buffer → decoder →
@@ -53,7 +53,7 @@ feature row a decoder expects.
              Recorded CSV            "Neurofeedback_Out" stream
                   │                          │
                   ▼                          ▼
-        Offline Analytical tab      Experiment Design tab's running
+        Offline Preprocessing tab   Stimulus Presentation tab's running
         (OfflineSessionCombiner      script (renders feedback: Text/
          merges runs + behavioral,   Progress Bar/Disk) and/or
          OfflineDataPreprocessor     core.channel_lists-based
@@ -61,13 +61,13 @@ feature row a decoder expects.
          epochs, averages)
                   │
                   ▼
-        Decoder Training tab
+        Decoder Evaluation & Training tab
         (benchmarks core.decoders.DECODER_REGISTRY,
          ranks/selects channels (core.feature_importance),
          saves the winner to decoders/*.pkl)
                   │
                   ▼
-        decoders/*.pkl ──────────▶ loaded by Neurofeedback tab
+        decoders/*.pkl ──────────▶ loaded by Real-Time Neurofeedback tab
 ```
 
 ## Shared conventions
@@ -77,7 +77,7 @@ feature row a decoder expects.
   offline pipeline extends it with the active experiment profile's
   behavioral columns via `config.get_non_signal_columns(experiment)`.
 - **Experiment profiles.** `config.EXPERIMENT_PROFILES` describes how each
-  paradigm's behavioral log is aligned onto the signal (label column,
+  experiment's behavioral log is aligned onto the signal (label column,
   carried columns, trial filter). The selected profile is passed explicitly
   through `params['active_experiment']` — there is no global "active
   experiment" state.

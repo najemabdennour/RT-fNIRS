@@ -9,9 +9,12 @@ rescales the whole interface live and saves the size to `config.py`
 The top-level `QMainWindow`. Owns the single shared
 `core.data_manager.DataSession` (`self.global_session_cache`), the theme
 switcher (backed by `ui.themes.THEMES`), a fullscreen toggle, and registers
-the five tabs in this order: Online Streaming Monitor, Real-Time
-Neurofeedback Engine, Experiment Design & Presentation, Offline Analytical
-Processing, Decoder Training / Evaluation.
+the tabs in workflow order: **Online Stream Recording**
+(`OnlineStreamingTab`), **Offline Preprocessing** (`OfflineAnalysisTab`),
+**Decoder Evaluation & Training** (`DecoderTrainingTab`), **Participant
+Stimulus Presentation** (`ExperimentDesignTab`), **Real-Time Neurofeedback**
+(`NeurofeedbackTab`) and **Settings** (`SettingsTab`). See
+[`user_guide.md`](user_guide.md) for how they are used together.
 
 ## `exception_handler.py`
 
@@ -80,7 +83,7 @@ Shared widgets used by more than one tab:
 
 ---
 
-## `online_tab.py` — `OnlineStreamingTab`
+## `online_tab.py` — `OnlineStreamingTab` (Online Stream Recording)
 
 Live acquisition dashboard. Lets you pick a target signal type
 (NIRS/EEG/MEG), optionally enable a marker stream, and resolve both via
@@ -209,12 +212,12 @@ interruptible).
 
 ---
 
-## `offline_tab.py` — `OfflineAnalysisTab`
+## `offline_tab.py` — `OfflineAnalysisTab` (Offline Preprocessing)
 
 Three concerns in one tab:
 
 1. **Session merge** — a thin UI over `core.offline_processor.OfflineSessionCombiner`: pick or auto-discover today's recordings/behavioral folders, combine per-run CSVs into one session file.
-2. **Experiment profile selector** — the *Active Experiment* dropdown lists `config.EXPERIMENT_PROFILES` (default `config.DEFAULT_EXPERIMENT`). The selection is read from the dropdown and passed explicitly to the session merge and the pipeline (`params['active_experiment']`); it decides whether a behavioral log is mandatory and how `epoch_prep` aligns it. *Register Profile* adds a session-only profile from a name + comma-separated column list via `config.register_experiment_profile()` (label column = `condition` if listed).
+2. **Pipeline inputs / experiment profile** — the *Active Experiment* dropdown lists `config.EXPERIMENT_PROFILES` (default `config.DEFAULT_EXPERIMENT`). The selection is read from the dropdown and passed explicitly to the session merge and the pipeline (`params['active_experiment']`); it decides whether a behavioral log is mandatory and how `epoch_prep` aligns it. *Register Profile* adds a session-only profile from a name + comma-separated column list via `config.register_experiment_profile()` (label column = `condition` if listed).
 3. **Pipeline** — a `PipelineStepTable` (optical_density, channel_filter, sci, sqa, tddr, short_channel_regression, short_channel_rejection, mbll, epoch_prep, filter, detrend, scaling, averaging, block_avg) driving `core.offline_processor.OfflineDataPreprocessor.run_preprocessing_pipeline`, with per-step checkpoint export. Engine warnings (e.g. a skipped filter) appear in the log terminal at WARNING level.
 
 Also hosts the **Manual Channel Filter List** panel: type/paste channel
@@ -233,7 +236,7 @@ channel at or below the threshold, they log a warning and skip.
 
 ---
 
-## `decoders_tab.py` — `DecoderTrainingTab`
+## `decoders_tab.py` — `DecoderTrainingTab` (Decoder Evaluation & Training)
 
 Four steps. Every CSV needs `target` and `run` columns; every column in
 `config.NON_SIGNAL_COLUMNS` is dropped from the feature set, and leaked
@@ -293,7 +296,7 @@ index columns are stripped on load.
 
 ---
 
-## `neurofeedback_tab.py` — `NeurofeedbackTab` / `NeurofeedbackWorker`
+## `neurofeedback_tab.py` — `NeurofeedbackTab` / `NeurofeedbackWorker` (Real-Time Neurofeedback)
 
 The real-time engine. `NeurofeedbackTab` is the UI shell; the actual decode
 loop runs on a background `QThread`, `NeurofeedbackWorker`.
@@ -313,7 +316,7 @@ loop runs on a background `QThread`, `NeurofeedbackWorker`.
    fail on a feature-name mismatch. Resolves the data stream and the marker stream, each via
    `_resolve_stream_with_retry()` — polls every 2s and checks the
    cooperative `is_running` flag between attempts, so starting the tab
-   before the NIRS hardware or the Experiment Design script is running
+   before the NIRS hardware or the stimulus presentation script is running
    just waits (with live status/log feedback) instead of failing after a
    fixed timeout. Resolves channel names via `resolve_channel_names(data_inlet.info())`
    — the connected inlet's full metadata, not the lightweight discovery
@@ -350,9 +353,9 @@ are ignored, so a finished previous run can't reset a newly started one.
 
 ---
 
-## `experiment_tab.py` — `ExperimentDesignTab`
+## `experiment_tab.py` — `ExperimentDesignTab` (Participant Stimulus Presentation)
 
-A visual paradigm builder that emits a self-contained Pygame+LSL script
+A visual stimulus-sequence builder that emits a self-contained Pygame+LSL script
 (`RUNNER_CODE`, written to a temp file and launched via `subprocess`) —
 functionally the data-driven successor to `experiment_skeleton.py`.
 
