@@ -1,5 +1,5 @@
 """
-Real-time neurofeedback tab: deploys a trained decoder against live LSL
+Real-Time Neurofeedback tab: deploys a trained decoder against live LSL
 streams and broadcasts per-trial class probabilities back over LSL.
 """
 import os
@@ -115,7 +115,7 @@ class NeurofeedbackWorker(QThread):
                     "WARNING",
                     f"Model was trained with leaked CSV index column(s) as features: {leaked}. "
                     f"Live predictions will fail on a feature-name mismatch - retrain it in the "
-                    f"Decoder Training tab (index columns are now stripped on load)."
+                    f"Decoder Evaluation & Training tab (index columns are now stripped on load)."
                 )
 
             if self.coadaptation_enabled:
@@ -198,8 +198,8 @@ class NeurofeedbackWorker(QThread):
                                 "(0 frames buffered). The presentation script most likely fired "
                                 "'baseline_start' before this engine finished connecting to the LSL "
                                 "streams. Start the Neurofeedback Loop first and wait for the "
-                                "'LSL network locked' message above before launching the presentation "
-                                "paradigm - and make sure it has a few seconds of grace/countdown "
+                                "'LSL network locked' message above before launching the stimulus "
+                                "presentation - and make sure it has a few seconds of grace/countdown "
                                 "before it sends 'baseline_start'."
                             )
                         elif n_frames == 0:
@@ -207,7 +207,7 @@ class NeurofeedbackWorker(QThread):
                                 "WARNING",
                                 "Baseline window completed but 0 NIRS frames were buffered, even though "
                                 "'baseline_start' was detected. Verify the data stream is actively "
-                                "publishing samples (check it in the Online Streaming Monitor tab)."
+                                "publishing samples (check it in the Online Stream Recording tab)."
                             )
                         else:
                             self.log_signal.emit("SUCCESS", f"Baseline locked ({n_frames} frames buffered).")

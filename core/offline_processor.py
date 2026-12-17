@@ -229,7 +229,7 @@ class OfflineDataPreprocessor:
 
         # Align the behavioral log onto trial-onset rows: one log row per trial,
         # in order. Which columns are copied is defined by the experiment profile
-        # (config.EXPERIMENT_PROFILES), not hard-coded per paradigm here.
+        # (config.EXPERIMENT_PROFILES), not hard-coded per experiment here.
         target_col = profile['target_column']
         carry_cols = profile['carry_columns']
         if has_behav and 'trial_onset' in data.columns:

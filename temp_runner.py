@@ -185,7 +185,7 @@ def run():
         pygame.display.flip()
 
     # --- Pre-Baseline Grace Countdown ---
-    # Gives downstream LSL consumers (like the Neurofeedback Engine) time to
+    # Gives downstream LSL consumers (like the Real-Time Neurofeedback tab) time to
     # finish resolving and connecting to these streams before 'baseline_start'
     # fires. Without this, the very first marker sample can be pushed and
     # gone before a late-connecting inlet is listening, which silently
@@ -216,7 +216,7 @@ def run():
         marker_outlet.push_sample([M_TRIAL_INDEX, str(trial)])
 
         # One target_class marker per trial, sent before any of its steps
-        # run, so the Neurofeedback Engine's current_target_class is set for
+        # run, so the Real-Time Neurofeedback tab's current_target_class is set for
         # the whole trial (e.g. alternating/counterbalanced classes across a
         # run) before that trial's Feedback Window requests a prediction.
         if trial_target_sequence:

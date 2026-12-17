@@ -23,7 +23,7 @@ class LSLVisualizerApp(QMainWindow):
         self.setWindowTitle("Advanced Real Time fNIRS toolbox")
         self.setGeometry(60, 60, 1300, 900)
         
-        # Shared live-data cache, filled by the Online Streaming tab.
+        # Shared live-data cache, filled by the Online Stream Recording tab.
         self.global_session_cache = DataSession()
         
         self.init_global_ui()
@@ -76,11 +76,13 @@ class LSLVisualizerApp(QMainWindow):
         self.tab_experiment = ExperimentDesignTab(self)
         self.tab_settings = SettingsTab(self)
         
-        self.tabs_container.addTab(self.tab_online, "Online Streaming Monitor")
-        self.tabs_container.addTab(self.tab_neurofeedback, "Real-Time Neurofeedback Engine")
-        self.tabs_container.addTab(self.tab_experiment, "Experiment Design & Presentation")  
-        self.tabs_container.addTab(self.tab_offline, "Offline Analytical Processing")
-        self.tabs_container.addTab(self.tab_decoder, "Decoder Training / Evaluation")
+        # Tabs follow the workflow: record -> preprocess -> evaluate/train a decoder
+        # -> present stimuli -> run neurofeedback (see DOCS/user_guide.md).
+        self.tabs_container.addTab(self.tab_online, "Online Stream Recording")
+        self.tabs_container.addTab(self.tab_offline, "Offline Preprocessing")
+        self.tabs_container.addTab(self.tab_decoder, "Decoder Evaluation & Training")
+        self.tabs_container.addTab(self.tab_experiment, "Participant Stimulus Presentation")
+        self.tabs_container.addTab(self.tab_neurofeedback, "Real-Time Neurofeedback")
         self.tabs_container.addTab(self.tab_settings, "Settings")
 
         global_layout.addWidget(self.tabs_container)

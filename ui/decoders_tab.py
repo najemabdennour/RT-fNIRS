@@ -1,5 +1,5 @@
 """
-Decoder tab: cross-validates registered decoders on preprocessed datasets,
+Decoder Evaluation & Training tab: cross-validates registered decoders on preprocessed datasets,
 ranks feature / channel importance and selects channels from it, and
 trains/exports the chosen decoder (optionally on the selected channels).
 """

@@ -1,6 +1,6 @@
 # ui/online_tab.py
 """
-Online streaming monitor tab: connects to live LSL data/marker streams,
+Online Stream Recording tab: connects to live LSL data/marker streams,
 plots selected channels in real time and exports the recorded session.
 """
 import datetime

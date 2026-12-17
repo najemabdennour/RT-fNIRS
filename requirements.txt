@@ -16,7 +16,7 @@ scipy>=1.9
 scikit-learn>=1.1
 joblib>=1.2
 
-# --- Plotting (Online Streaming Monitor) ---
+# --- Plotting (Online Stream Recording tab) ---
 matplotlib>=3.6
 
 # --- Lab Streaming Layer bindings ---
@@ -24,6 +24,6 @@ pylsl>=1.16
 # NOTE: pylsl is a wrapper around the native liblsl shared library, which is
 # NOT installed by pip. See README.md for platform-specific install steps.
 
-# --- Experiment Design tab (pygame paradigm runner) ---
+# --- Participant Stimulus Presentation tab (pygame experiment runner) ---
 pygame>=2.1
 

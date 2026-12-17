@@ -1,6 +1,6 @@
 # experiment_skeleton.py
 """
-Skeleton script for custom stimulus-presentation and neurofeedback paradigms.
+Skeleton script for custom stimulus-presentation and neurofeedback experiments.
 
 Uses Pygame for rendering and PyLSL to push two-channel string markers
 (event name, value) and to read class predictions from a feedback stream.
@@ -39,7 +39,7 @@ def main():
     
     flags = pygame.FULLSCREEN if FULLSCREEN else 0
     screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT), flags)
-    pygame.display.set_caption("fNIRS Neurofeedback Paradigm - Custom Skeleton")
+    pygame.display.set_caption("fNIRS Neurofeedback Experiment - Custom Skeleton")
     font = pygame.font.SysFont("Arial", 36)
     clock = pygame.time.Clock()
 
@@ -52,7 +52,7 @@ def main():
 
     # 2. Setup LSL Marker Outlet
     print("🎭 Initializing LSL Marker Stream...")
-    marker_info = StreamInfo(MARKER_STREAM_NAME, 'Markers', 2, 0, 'string', 'custom_paradigm_01')
+    marker_info = StreamInfo(MARKER_STREAM_NAME, 'Markers', 2, 0, 'string', 'custom_experiment_01')
     marker_outlet = StreamOutlet(marker_info)
 
     # 3. Feedback inlet is resolved lazily (0.2 s timeout) at each feedback request until found

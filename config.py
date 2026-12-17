@@ -134,7 +134,7 @@ NON_SIGNAL_COLUMNS = [
 
 
 # Experiment profiles.
-# Describes how each paradigm's behavioral log is aligned onto the signal
+# Describes how each experiment's behavioral log is aligned onto the signal
 # during the offline 'epoch_prep' step:
 #   columns:          every column the behavioral log may contain
 #   target_column:    behavioral column copied into 'target' (the decoder label);

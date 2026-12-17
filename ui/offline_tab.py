@@ -1,4 +1,4 @@
-"""Offline analysis tab: merges multi-run sessions and runs the reorderable offline preprocessing pipeline."""
+"""Offline Preprocessing tab: merges multi-run sessions and runs the reorderable offline preprocessing pipeline."""
 import os
 from datetime import datetime
 import pandas as pd
@@ -96,7 +96,7 @@ class OfflineAnalysisTab(QWidget):
         left_column.addWidget(io_section)
 
         # Panel 2: experiment profile and input/output files
-        target_section = CollapsibleSection("2. Pipeline Inputs / Paradigm Selector")
+        target_section = CollapsibleSection("2. Pipeline Inputs / Experiment Profile")
         target_section.set_expanded(True)
         target_layout = QGridLayout()
         target_layout.setSpacing(8)
@@ -170,7 +170,7 @@ class OfflineAnalysisTab(QWidget):
             ("mbll", "Convert to HbO/HbR (MBLL)", "Transforms raw wavelength intensity measurements into concentrations", defaults["enable_mbll"]),
             ("epoch_prep", "Epoch Slicing & Behavioral Setup", "Segments continuous stream indices into aligned time windows", True),
             ("filter", "Apply Butterworth Bandpass Filter", "Attenuates low-frequency baseline drifts and systemic physiological noise", defaults["butterworth_filter"]),
-            ("detrend", "Apply Linear Detrending Passes", "Eliminates continuous, linear drift anomalies across blocks", defaults["detrend"]),
+            ("detrend", "Apply Linear Detrending", "Removes each channel's straight-line drift (offset and slope) over the whole data", defaults["detrend"]),
             ("scaling", "Signal Amplitude Scaling", "Apply StandardScaler or MinMaxScaler features across clean data channels",  defaults["scaling"]),
             ("averaging", "Compute Trial-Level Averaging", "Groups segments by target values to compute run response averages", defaults["averaging"]),
             ("block_avg", "Compute Block Condition Averaging", "Synthesizes macro block matrices aggregated relative to tasks", defaults["block_avg"])
@@ -309,14 +309,14 @@ class OfflineAnalysisTab(QWidget):
         file_path, _ = QFileDialog.getOpenFileName(self, "Select CSV Resource File", "", file_filter)
         if file_path: target_lineedit.setText(file_path)
 
-    def on_experiment_selection_changed(self, selected_paradigm):
+    def on_experiment_selection_changed(self, selected_experiment):
         """Logs whether the newly selected profile requires a behavior log and its label column."""
-        profile = config.get_experiment_profile(selected_paradigm)
+        profile = config.get_experiment_profile(selected_experiment)
         requirement = "MANDATORY" if profile['behavior_required'] else "OPTIONAL"
         target = profile['target_column'] or "none (target defaults to 1)"
         self.append_status_log(
             "SYSTEM",
-            f"Active Paradigm changed to '{selected_paradigm}'. Behavioral log is {requirement}; label column: {target}."
+            f"Active experiment profile changed to '{selected_experiment}'. Behavioral log is {requirement}; label column: {target}."
         )
 
     def register_custom_experiment_profile(self):
@@ -345,7 +345,7 @@ class OfflineAnalysisTab(QWidget):
 
         self.append_status_log(
             "SUCCESS",
-            f"Registered new customized runtime paradigm architecture '{name}' mapped to array features: {parsed_cols} "
+            f"Registered new experiment profile '{name}' mapped to array features: {parsed_cols} "
             f"(label column: {profile['target_column'] or 'none - target defaults to 1'})"
         )
         self.txt_new_exp_name.clear()
@@ -400,8 +400,8 @@ class OfflineAnalysisTab(QWidget):
             output_dir = self.ent_target_output_dir.text()
             defaults = config.DEFAULT_PREPROC_CONFIG
 
-            selected_paradigm = self.combo_exp.currentText()
-            behavior_required = config.get_experiment_profile(selected_paradigm)['behavior_required']
+            selected_experiment = self.combo_exp.currentText()
+            behavior_required = config.get_experiment_profile(selected_experiment)['behavior_required']
 
             if not sig_file or not os.path.exists(sig_file):
                 raise FileNotFoundError("Target Signal matrix file path entry cannot be located or is invalid.")
@@ -409,7 +409,7 @@ class OfflineAnalysisTab(QWidget):
             behav_df = None
             if behavior_required:
                 if not beh_file or not os.path.exists(beh_file):
-                    raise FileNotFoundError(f"A verified behavior log framework is marked explicitly MANDATORY for the '{selected_paradigm}' profile.")
+                    raise FileNotFoundError(f"A verified behavior log framework is marked explicitly MANDATORY for the '{selected_experiment}' profile.")
                 behav_df = read_csv(beh_file, log_callback=lambda m: self.append_status_log("WARNING", m))
             else:
                 if beh_file and os.path.exists(beh_file):
@@ -425,7 +425,7 @@ class OfflineAnalysisTab(QWidget):
             self.append_status_log("SYSTEM", "COMPILING AND LAUNCHING PIPELINE SEQUENCES IN SELECTED ORDER...")
 
             params = {
-                'active_experiment': selected_paradigm,
+                'active_experiment': selected_experiment,
                 'pipeline_steps': compiled_steps,
                 'cv_threshold': float(self.txt_cv_thresh.text()),
                 'sci_threshold': float(self.txt_sci_thresh.text()),

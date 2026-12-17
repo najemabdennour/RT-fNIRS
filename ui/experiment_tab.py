@@ -1,7 +1,7 @@
 # ui/experiment_tab.py
 """
-Experiment Design tab: build a visual trial sequence that runs in a separate
-Pygame process, or launch a custom Python paradigm script and show its output.
+Participant Stimulus Presentation tab: build a visual trial sequence that runs in a separate
+Pygame process, or launch a custom Python experiment script and show its output.
 Also hosts a live LSL stream catcher for watching feedback probabilities.
 """
 import os
@@ -237,7 +237,7 @@ def run():
         pygame.display.flip()
 
     # --- Pre-Baseline Grace Countdown ---
-    # Gives downstream LSL consumers (like the Neurofeedback Engine) time to
+    # Gives downstream LSL consumers (like the Real-Time Neurofeedback tab) time to
     # finish resolving and connecting to these streams before 'baseline_start'
     # fires. Without this, the very first marker sample can be pushed and
     # gone before a late-connecting inlet is listening, which silently
@@ -268,7 +268,7 @@ def run():
         marker_outlet.push_sample([M_TRIAL_INDEX, str(trial)])
 
         # One target_class marker per trial, sent before any of its steps
-        # run, so the Neurofeedback Engine's current_target_class is set for
+        # run, so the Real-Time Neurofeedback tab's current_target_class is set for
         # the whole trial (e.g. alternating/counterbalanced classes across a
         # run) before that trial's Feedback Window requests a prediction.
         if trial_target_sequence:
@@ -311,7 +311,7 @@ if __name__ == "__main__":
 
 
 class ScriptRunnerThread(QThread):
-    """Runs an external Python paradigm script and streams its merged stdout/stderr line by line."""
+    """Runs an external Python experiment script and streams its merged stdout/stderr line by line."""
     output_signal = pyqtSignal(str)
     finished_signal = pyqtSignal(int)
 
@@ -346,7 +346,7 @@ class LSLStreamCatcher(QThread):
     """
     Resolves an LSL stream by name and emits each sample as (label, value) strings.
 
-    Intended for the Neurofeedback Engine's 'Neurofeedback_Out' stream, but works
+    Intended for the Real-Time Neurofeedback tab's 'Neurofeedback_Out' stream, but works
     with any marker-style stream: channel 0 is the label, channel 1 (if present)
     the value.
     """
@@ -476,7 +476,7 @@ class FeedbackConfigCell(QWidget):
 
 
 class ExperimentDesignTab(QWidget):
-    """Command center for designing visual paradigms or launching python script experiments."""
+    """Participant Stimulus Presentation tab: designs visual stimulus sequences or launches Python experiment scripts."""
     def __init__(self, parent=None):
         """Initialize thread handles and build the UI."""
         super().__init__(parent)
@@ -516,7 +516,7 @@ class ExperimentDesignTab(QWidget):
         left_layout.setContentsMargins(0, 0, 8, 0)
 
         # Global Config
-        cfg_group = QGroupBox("Paradigm Global Parameters")
+        cfg_group = QGroupBox("Experiment Global Parameters")
         cfg_grid = QGridLayout(cfg_group)
 
         cfg_grid.addWidget(QLabel("Baseline Duration (s):"), 0, 0)
@@ -536,7 +536,7 @@ class ExperimentDesignTab(QWidget):
         self.spin_pregrace.setRange(0, 120)
         self.spin_pregrace.setValue(10)
         self.spin_pregrace.setToolTip(
-            "Countdown shown before 'baseline_start' fires. Gives the Neurofeedback Engine\n"
+            "Countdown shown before 'baseline_start' fires. Gives the Real-Time Neurofeedback tab\n"
             "time to finish connecting to the LSL streams first, so it doesn't miss the\n"
             "baseline_start marker (which is what causes a 0-frame baseline)."
         )
@@ -659,7 +659,7 @@ class ExperimentDesignTab(QWidget):
         left_layout.addWidget(table_group)
 
         # Launch Controls
-        self.btn_run_gui = QPushButton("Run Visual Paradigm (Pygame Engine)")
+        self.btn_run_gui = QPushButton("Run Visual Experiment (Pygame Engine)")
         set_role(self.btn_run_gui, "success")
         self.btn_run_gui.clicked.connect(self.launch_visual_experiment)
         left_layout.addWidget(self.btn_run_gui)
@@ -1034,7 +1034,7 @@ class ExperimentDesignTab(QWidget):
         layout.addWidget(cfg_group)
 
         ctrl_layout = QHBoxLayout()
-        self.btn_run_script = QPushButton("▶ Launch Script Paradigm")
+        self.btn_run_script = QPushButton("▶ Launch Experiment Script")
         set_role(self.btn_run_script, "success")
         self.btn_run_script.clicked.connect(self.start_script_execution)
 
@@ -1058,7 +1058,7 @@ class ExperimentDesignTab(QWidget):
 
     def browse_script(self):
         """Open a file dialog to choose the Python script to run."""
-        path, _ = QFileDialog.getOpenFileName(self, "Select Python Paradigm Script", "", "Python Files (*.py)")
+        path, _ = QFileDialog.getOpenFileName(self, "Select Python Experiment Script", "", "Python Files (*.py)")
         if path:
             self.ent_script_path.setText(path)
 
