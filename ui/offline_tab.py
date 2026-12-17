@@ -12,7 +12,7 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
 
 import config
-from core.offline_processor import OfflineDataPreprocessor, OfflineSessionCombiner
+from core.offline_processor import OfflineDataPreprocessor, OfflineSessionCombiner, checkpoint_path, clean_variant_name
 from core.channel_lists import save_channel_list, load_channel_list
 from core.montage import montage_from_table, channel_geometry
 from core.io_utils import read_csv
@@ -150,6 +150,15 @@ class OfflineAnalysisTab(QWidget):
         target_layout.addWidget(QLabel("Preproc Save Dir:"), 5, 0)
         target_layout.addWidget(self.ent_target_output_dir, 5, 1)
         target_layout.addWidget(btn_browse_target_out, 5, 2)
+
+        self.ent_variant_name = QLineEdit()
+        self.ent_variant_name.setPlaceholderText("e.g. filter_first, no_ssr (optional)")
+        self.ent_variant_name.setToolTip(
+            "Name of this pipeline variant, added to every checkpoint file name:\n"
+            "data_checkpoint_<step>_<variant>_<date>.csv. Give each pipeline you want to\n"
+            "compare its own name, so its checkpoints don't overwrite the others.")
+        target_layout.addWidget(QLabel("Pipeline Variant Name:"), 6, 0)
+        target_layout.addWidget(self.ent_variant_name, 6, 1, 1, 2)
         target_section.set_content_layout(target_layout)
         left_column.addWidget(target_section)
 
@@ -168,9 +177,9 @@ class OfflineAnalysisTab(QWidget):
             ("short_channel_regression", "Short-Channel Regression", "Regresses each long channel's nearest short-separation channel out of it (scalp signal removal, Scholkmann et al. 2014) - needs OD and the channel layout table below", defaults["enable_ssr"]),
             ("short_channel_rejection", "Short-Channel Rejection", "Removes short-separation channels (source-detector distance at or below the threshold below) so they never become decoder features", defaults["enable_short_rejection"]),
             ("mbll", "Convert to HbO/HbR (MBLL)", "Transforms raw wavelength intensity measurements into concentrations", defaults["enable_mbll"]),
-            ("epoch_prep", "Epoch Slicing & Behavioral Setup", "Segments continuous stream indices into aligned time windows", True),
             ("filter", "Apply Butterworth Bandpass Filter", "Attenuates low-frequency baseline drifts and systemic physiological noise", defaults["butterworth_filter"]),
             ("detrend", "Apply Linear Detrending", "Removes each channel's straight-line drift (offset and slope) over the whole data", defaults["detrend"]),
+            ("epoch_prep", "Epoch Slicing & Behavioral Setup", "Segments continuous stream indices into aligned time windows", True),
             ("scaling", "Signal Amplitude Scaling", "Apply StandardScaler or MinMaxScaler features across clean data channels",  defaults["scaling"]),
             ("averaging", "Compute Trial-Level Averaging", "Groups segments by target values to compute run response averages", defaults["averaging"]),
             ("block_avg", "Compute Block Condition Averaging", "Synthesizes macro block matrices aggregated relative to tasks", defaults["block_avg"])
@@ -444,8 +453,29 @@ class OfflineAnalysisTab(QWidget):
                 'channel_midpoints': channel_midpoints,
             }
 
-            session_df = read_csv(sig_file, log_callback=lambda m: self.append_status_log("WARNING", m))
             today_str = datetime.today().strftime("%Y-%m-%d")
+            save_dir = output_dir if output_dir else os.path.dirname(sig_file)
+            variant = clean_variant_name(self.ent_variant_name.text())
+            params['checkpoint_variant'] = variant
+            existing = [checkpoint_path(save_dir, s['id'], today_str, variant) for s in compiled_steps
+                        if s.get('run') and s.get('save')]
+            existing = [p for p in existing if os.path.exists(p)]
+            if existing:
+                names = "\n".join(os.path.basename(p) for p in existing[:8]) + ("\n..." if len(existing) > 8 else "")
+                answer = QMessageBox.question(
+                    self, "Overwrite Checkpoints?",
+                    f"{len(existing)} checkpoint file(s) from an earlier run today would be overwritten:\n\n{names}\n\n"
+                    "Give this run a different Pipeline Variant Name to keep both. Overwrite them?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                if answer != QMessageBox.Yes:
+                    self.append_status_log("INFO", "Run cancelled - existing checkpoints kept.")
+                    self.btn_run_preproc.setEnabled(True)
+                    return
+            if variant:
+                self.append_status_log("INFO", f"Pipeline variant '{variant}': checkpoints are saved as "
+                                               f"data_checkpoint_<step>_{variant}_{today_str}.csv.")
+
+            session_df = read_csv(sig_file, log_callback=lambda m: self.append_status_log("WARNING", m))
 
             preprocessor = OfflineDataPreprocessor(
                 log_callback=lambda msg: self.append_status_log("INFO", msg),
@@ -453,7 +483,7 @@ class OfflineAnalysisTab(QWidget):
             )
 
             saved_paths = preprocessor.run_preprocessing_pipeline(
-                session_df, behav_df, params, output_dir if output_dir else os.path.dirname(sig_file), today_str
+                session_df, behav_df, params, save_dir, today_str
             )
 
             if saved_paths:

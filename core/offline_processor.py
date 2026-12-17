@@ -21,6 +21,26 @@ def _normalize_label(value):
     return value
 
 
+def clean_variant_name(name):
+    """
+    Makes a pipeline-variant name safe for file names: spaces and other
+    characters outside letters, digits, '-' and '_' become '-'. '' if empty.
+    """
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", (name or "").strip()).strip("-_")
+
+
+def checkpoint_path(output_dir, step_id, today_str, variant=""):
+    """
+    Path of a pipeline checkpoint: data_checkpoint_<step>_<variant>_<date>.csv,
+    or data_checkpoint_<step>_<date>.csv without a variant name. The variant
+    keeps the checkpoints of different pipeline variants run on the same day
+    apart (step first, so the same step of every variant sorts together).
+    """
+    variant = clean_variant_name(variant)
+    name = f"data_checkpoint_{step_id}_{variant}_{today_str}.csv" if variant else f"data_checkpoint_{step_id}_{today_str}.csv"
+    return os.path.join(output_dir, name)
+
+
 class OfflineSessionCombiner:
     """Merges per-run fNIRS recordings and per-run behavioral logs into session-level CSVs."""
 
@@ -150,7 +170,8 @@ class OfflineDataPreprocessor:
         are dispatched to SignalPreprocessor (channel-level steps) or to the
         structural steps here. Steps with run=False and unknown ids are skipped.
         After each step with save=True, the current data is written to
-        output_dir/data_checkpoint_<id>_<today_str>.csv.
+        checkpoint_path(output_dir, id, today_str, params['checkpoint_variant']),
+        i.e. data_checkpoint_<id>[_<variant>]_<today_str>.csv.
         params['active_experiment'] selects which behavioral columns are
         treated as non-signal.
 
@@ -182,7 +203,7 @@ class OfflineDataPreprocessor:
                 continue
 
             if step['save']:
-                out_path = os.path.join(output_dir, f"data_checkpoint_{step_id}_{today_str}.csv")
+                out_path = checkpoint_path(output_dir, step_id, today_str, params.get('checkpoint_variant', ''))
                 write_csv(data, out_path, log_callback=self.log)
                 self.log(f" [SAVE GATE] Exported intermediate step checkpoint tracking logs -> {out_path}")
                 saved_paths[step_id] = out_path
