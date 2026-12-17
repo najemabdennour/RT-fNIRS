@@ -4,7 +4,8 @@ This guide walks through the toolbox the way you use it in a study: record
 fNIRS data, preprocess it, find a decoder that works, present stimuli to the
 participant, and run real-time neurofeedback. Each section covers one tab.
 For installation, see the [project README](../README.md); for every control
-in detail, see [`ui_reference.md`](ui_reference.md).
+in detail, see [`ui_reference.md`](ui_reference.md). This guide and the rest
+of the documentation can also be read in the app, in the **User Guide** tab.
 
 ## The workflow at a glance
 
@@ -18,6 +19,7 @@ The tabs are ordered like the workflow:
 | 4 | **Participant Stimulus Presentation** | Show the stimuli (and the feedback) to the participant; send the event markers | Your trial design | LSL marker stream, a window for the participant |
 | 5 | **Real-Time Neurofeedback** | Decode each trial live and send the result to the presentation | Decoder + live LSL streams | Probability per trial over LSL |
 | – | **Settings** | Change the defaults in `config.py` | | |
+| – | **User Guide** | Read this guide and the rest of the documentation | | |
 
 Tabs 1 and 4 are used together in two situations: a **calibration session**
 (record data to train a decoder) and a **neurofeedback session** (tabs 4
@@ -161,7 +163,8 @@ column, trial filter, ...), use *Settings → Experiment profiles*.
 
 Then choose the **Target Signal File** (the merged session, or one
 recording), the **Target Behavior File** (optional unless the profile
-requires it) and the **Preproc Save Dir** where checkpoints are written.
+requires it), the **Preproc Save Dir** where checkpoints are written, and
+optionally a **Pipeline Variant Name** (see checkpoints below).
 
 ### 2.3 The pipeline sequence (section 3)
 
@@ -176,10 +179,15 @@ The table lists the processing steps from top to bottom:
 
 **Checkpoints are the pipeline's only output** - nothing is saved unless at
 least one checkpoint is checked. They let you compare pipelines: save a
-checkpoint, change the steps or their order, run again, and compare the
-resulting datasets side by side in the Decoder tab. Re-running on the same
-day overwrites checkpoints with the same step name, so use a different save
-dir (or rename the files) for each pipeline variant you want to keep.
+checkpoint, change the steps, their order or the parameters, run again, and
+compare the resulting datasets side by side in the Decoder tab.
+
+Give each pipeline you want to compare its own **Pipeline Variant Name**
+(e.g. `filter_first`, `no_ssr`). It is added to the checkpoint file names -
+`data_checkpoint_averaging_filter_first_<date>.csv` - so the variants don't
+overwrite each other, and the same step of every variant sorts together.
+If a run would overwrite existing checkpoints (same step, variant and day),
+you are asked first.
 
 **The steps:**
 
@@ -193,17 +201,16 @@ dir (or rename the files) for each pipeline variant you want to keep.
 | Short-Channel Regression | Removes the scalp signal: regresses each long channel's nearest short-separation channel out of it | Needs optical density and the channel layout table |
 | Short-Channel Rejection | Drops the short-separation channels so they never become decoder features | After the regression, which needs them |
 | Convert to HbO/HbR (MBLL) | Optical density → HbO / HbR concentration changes | |
+| Butterworth Bandpass Filter | Zero-phase band-pass between *Filter Low / High Cut* | On the continuous signal |
+| Linear Detrending | Removes each channel's straight-line drift | On the continuous signal |
 | Epoch Slicing & Behavioral Setup | Aligns the behavior log onto the trials, adds `target`, keeps only the epoch windows and numbers them | |
-| Butterworth Bandpass Filter | Zero-phase band-pass between *Filter Low / High Cut* | |
-| Linear Detrending | Removes each channel's straight-line drift | |
 | Signal Amplitude Scaling | Standardizes (z-score) or min-max scales every channel | *Scaler* parameter |
 | Trial-Level Averaging | One row per trial: the mean of its epoch window, with its `target` and `run` | The usual decoder input |
 | Block Condition Averaging | One row per block of consecutive trials of the same class | |
 
-> **Tip:** in the default order, the filter and detrending run after epoch
-> slicing, i.e. on the joined epoch windows. To filter the continuous
-> signal instead, move *Butterworth Bandpass Filter* (and *Linear
-> Detrending*) above *Epoch Slicing*.
+The default order filters and detrends the continuous recording, then cuts
+the epochs, so the filter never runs across the joins between epoch
+windows.
 
 ### 2.4 Parameters
 
@@ -370,7 +377,7 @@ own new data, not only the data recorded and preprocessed offline:
 
 ---
 
-## 6. Settings
+## 6. Settings and User Guide
 
 Edits `config.py` from the GUI: preprocessing defaults (the initial values
 of the pipeline parameters and which steps run), folders and files, the
@@ -378,3 +385,8 @@ non-signal columns, the experiment profiles and the co-adaptation
 threshold. **Save to config.py** shows the changes and writes them;
 comments in the file are kept. See [`configuration.md`](configuration.md)
 for every field.
+
+**User Guide** shows this guide inside the app, with the rest of the
+documentation in the side list (architecture, configuration, the reference
+pages, the developer guide). Links between documents work, and you can jump
+to a section or search the page.

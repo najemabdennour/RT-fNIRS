@@ -273,6 +273,17 @@ doi:10.1073/pnas.102102699 (why selection must be nested).
 
 Two classes:
 
+### Checkpoint file names
+
+- `checkpoint_path(output_dir, step_id, today_str, variant="")` →
+  `data_checkpoint_<step>_<variant>_<date>.csv`, or
+  `data_checkpoint_<step>_<date>.csv` without a variant. The pipeline
+  variant name keeps checkpoints of different pipelines run on the same day
+  apart; the step comes first so the same step of every variant sorts
+  together.
+- `clean_variant_name(name)` — makes a variant name safe for file names
+  (characters other than letters, digits, `-` and `_` become `-`).
+
 ### `OfflineSessionCombiner` (static methods)
 
 - `discover_folders_by_date(recordings_root, behavioral_root, target_date=None)`
@@ -301,7 +312,8 @@ alignment:
 `run_preprocessing_pipeline(session_df, behav_df, params, output_dir, today_str)`
 walks an ordered step list, routing each step id to either the signal
 engine or the structural handlers above, optionally checkpointing to
-`data_checkpoint_<step_id>_<date>.csv` when a step's `'save'` flag is set.
+`checkpoint_path(output_dir, step_id, today_str, params['checkpoint_variant'])`
+when a step's `'save'` flag is set.
 Calls `signal_engine.reset_rejections()` at the start of every run. The
 excluded (non-signal) columns passed to every step are
 `config.get_non_signal_columns(params['active_experiment'])`.

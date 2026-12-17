@@ -29,17 +29,17 @@ feature row a decoder expects.
 ## Data flow
 
 ```
-                    ┌─────────────────────────────────────────────┐
-                    │     Participant Stimulus Presentation tab     │
-                    │  (generates a Pygame script, launches it as    │
+                    ┌─────────────────────────────────────────────────┐
+                    │      Participant Stimulus Presentation tab      │
+                    │  (generates a Pygame script, launches it as     │
                     │   a subprocess, pushes lifecycle + target-class │
-                    │   markers over LSL)                              │
-                    └───────────────────────┬───────────────────────┘
+                    │   markers over LSL)                             │
+                    └────────────────────────┬────────────────────────┘
                                              │  "OpenSesame_Markers" stream
                                              ▼
   Real hardware / core.simulators   ┌──────────────────┐
-  ───────────────────────────────▶ │   LSL network     │
-        NIRS/EEG/MEG data stream    └─────────┬──────────┘
+  ────────────────────────────────▶ │   LSL network    │
+        NIRS/EEG/MEG data stream    └────────┬─────────┘
                                              │
                   ┌──────────────────────────┼──────────────────────────┐
                   ▼                          ▼                          ▼

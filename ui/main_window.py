@@ -13,6 +13,7 @@ from ui.themes import THEMES, apply_theme, DEFAULT_FONT_PT, FONT_RANGE_PT
 from ui.neurofeedback_tab import NeurofeedbackTab
 from ui.experiment_tab import ExperimentDesignTab
 from ui.settings_tab import SettingsTab
+from ui.docs_tab import DocsTab
 
 
 class LSLVisualizerApp(QMainWindow):
@@ -75,6 +76,7 @@ class LSLVisualizerApp(QMainWindow):
         self.tab_neurofeedback = NeurofeedbackTab(self)
         self.tab_experiment = ExperimentDesignTab(self)
         self.tab_settings = SettingsTab(self)
+        self.tab_docs = DocsTab(self)
         
         # Tabs follow the workflow: record -> preprocess -> evaluate/train a decoder
         # -> present stimuli -> run neurofeedback (see DOCS/user_guide.md).
@@ -84,6 +86,7 @@ class LSLVisualizerApp(QMainWindow):
         self.tabs_container.addTab(self.tab_experiment, "Participant Stimulus Presentation")
         self.tabs_container.addTab(self.tab_neurofeedback, "Real-Time Neurofeedback")
         self.tabs_container.addTab(self.tab_settings, "Settings")
+        self.tabs_container.addTab(self.tab_docs, "User Guide")
 
         global_layout.addWidget(self.tabs_container)
 

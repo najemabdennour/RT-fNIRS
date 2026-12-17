@@ -13,8 +13,9 @@ the tabs in workflow order: **Online Stream Recording**
 (`OnlineStreamingTab`), **Offline Preprocessing** (`OfflineAnalysisTab`),
 **Decoder Evaluation & Training** (`DecoderTrainingTab`), **Participant
 Stimulus Presentation** (`ExperimentDesignTab`), **Real-Time Neurofeedback**
-(`NeurofeedbackTab`) and **Settings** (`SettingsTab`). See
-[`user_guide.md`](user_guide.md) for how they are used together.
+(`NeurofeedbackTab`), **Settings** (`SettingsTab`) and **User Guide**
+(`DocsTab`). See [`user_guide.md`](user_guide.md) for how they are used
+together.
 
 ## `exception_handler.py`
 
@@ -218,7 +219,7 @@ Three concerns in one tab:
 
 1. **Session merge** — a thin UI over `core.offline_processor.OfflineSessionCombiner`: pick or auto-discover today's recordings/behavioral folders, combine per-run CSVs into one session file.
 2. **Pipeline inputs / experiment profile** — the *Active Experiment* dropdown lists `config.EXPERIMENT_PROFILES` (default `config.DEFAULT_EXPERIMENT`). The selection is read from the dropdown and passed explicitly to the session merge and the pipeline (`params['active_experiment']`); it decides whether a behavioral log is mandatory and how `epoch_prep` aligns it. *Register Profile* adds a session-only profile from a name + comma-separated column list via `config.register_experiment_profile()` (label column = `condition` if listed).
-3. **Pipeline** — a `PipelineStepTable` (optical_density, channel_filter, sci, sqa, tddr, short_channel_regression, short_channel_rejection, mbll, epoch_prep, filter, detrend, scaling, averaging, block_avg) driving `core.offline_processor.OfflineDataPreprocessor.run_preprocessing_pipeline`, with per-step checkpoint export. Engine warnings (e.g. a skipped filter) appear in the log terminal at WARNING level.
+3. **Pipeline** — a `PipelineStepTable` (default order: optical_density, channel_filter, sci, sqa, tddr, short_channel_regression, short_channel_rejection, mbll, filter, detrend, epoch_prep, scaling, averaging, block_avg — filtering and detrending run on the continuous signal, before epoch slicing) driving `core.offline_processor.OfflineDataPreprocessor.run_preprocessing_pipeline`, with per-step checkpoint export. The **Pipeline Variant Name** (section 2) is added to every checkpoint file name (`data_checkpoint_<step>_<variant>_<date>.csv`, see `core.offline_processor.checkpoint_path`); before a run, if checkpoints it would write already exist, it asks before overwriting them. Engine warnings (e.g. a skipped filter) appear in the log terminal at WARNING level.
 
 Also hosts the **Manual Channel Filter List** panel: type/paste channel
 names or load a saved list, and — after a run where SCI, SQA or
@@ -423,3 +424,23 @@ need extinction coefficients, the default experiment must exist), lists
 the changes for confirmation, writes them and applies them to the running
 app; **Reload from config.py** discards unsaved edits.
 
+---
+
+## `docs_tab.py` — `DocsTab` (User Guide)
+
+Reads the documentation inside the app. Opens on `DOCS/user_guide.md`; the
+side list offers every other document (the order is `DOCUMENTS`; any other
+`DOCS/*.md` file is listed after them), including the project README.
+
+- Markdown is rendered by a `QTextBrowser`. Links to other `.md` files open
+  in the tab, relative to the current page, with **Back / Forward**
+  history; `#heading` links scroll to the heading (GitHub-style anchors,
+  `heading_slug`). Web links, code files and folders open in the system's
+  default application.
+- **Section** jumps to any heading of the current page; **Find in page**
+  (Enter / ▲ ▼) searches with wrap-around. **Open DOCS Folder** opens the
+  folder in the file manager.
+- Code (inline and blocks, e.g. the ASCII diagrams) is shown in a real
+  monospace font (`monospace_family`: the system fixed font if it is
+  monospace, else a common installed one), since Qt's Markdown import only
+  marks it as fixed-pitch.

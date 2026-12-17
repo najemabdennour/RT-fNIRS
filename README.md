@@ -49,7 +49,7 @@ uv run main.py          # with uv (or: uv run rt-fnris, which works from any fol
 python main.py          # with pip (environment activated)
 ```
 
-This opens the main window with six tabs in workflow order — Online Stream Recording, Offline Preprocessing, Decoder Evaluation & Training, Participant Stimulus Presentation, Real-Time Neurofeedback, Settings (see [`DOCS/user_guide.md`](DOCS/user_guide.md) for how to use them and [`DOCS/ui_reference.md`](DOCS/ui_reference.md) for full detail on each). If you don't have real hardware or a running experiment handy, you can exercise the whole pipeline with synthetic data:
+This opens the main window with its tabs in workflow order — Online Stream Recording, Offline Preprocessing, Decoder Evaluation & Training, Participant Stimulus Presentation, Real-Time Neurofeedback — then Settings and User Guide, which shows this documentation inside the app (see [`DOCS/user_guide.md`](DOCS/user_guide.md) for how to use them and [`DOCS/ui_reference.md`](DOCS/ui_reference.md) for full detail on each). If you don't have real hardware or a running experiment handy, you can exercise the whole pipeline with synthetic data:
 
 ```bash
 # Terminal 1: fake NIRS hardware + a dummy decoder to predict against
@@ -100,6 +100,7 @@ ui/                         PyQt5 tabs and shared widgets
   decoders_tab.py                 Decoder Evaluation & Training: benchmarking, channel importance/selection, training
   neurofeedback_tab.py             Real-Time Neurofeedback: live decoding + co-adaptation
   experiment_tab.py                 Participant Stimulus Presentation: visual stimulus designer + runner
+  docs_tab.py                        User Guide: reads the DOCS/ documentation inside the app
   components.py                       Shared widgets (PipelineStepTable, CollapsibleSection)
   exception_handler.py                 Reports uncaught exceptions (terminal + dialog) without exiting
   themes.py                            QSS/matplotlib theme presets
